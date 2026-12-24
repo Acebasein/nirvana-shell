@@ -7,6 +7,7 @@ A feature-complete [Quickshell](https://quickshell.outfoxxed.me/) desktop shell 
 ## Table of Contents
 
 1. [Installation](#installation)
+   - [Preview limitations](#preview-limitations)
 2. [Architecture](#architecture)
 3. [Customizer](#customizer)
 4. [Bar](#bar)
@@ -51,18 +52,23 @@ A feature-complete [Quickshell](https://quickshell.outfoxxed.me/) desktop shell 
 
 Targets **Arch Linux** with **Hyprland (0.56+, Lua config)** or **niri (26.04+)**; see [Hyprland and niri](#hyprland-and-niri) for what differs. The repo holds the whole dotfiles tree; the shell lives in `quickshell/`, and the installer also reads `hypr/quickshell.lua` and `niri/quickshell.kdl` next to it.
 
+> **This is a development preview, not a release.** Read [Preview limitations](#preview-limitations) first: among other things, the screen doesn't lock by itself, and apps that ask for administrator rights may not get to. Try it on a spare machine, a virtual machine or a separate user account.
+
 ```bash
-git clone https://github.com/dhrruvsharma/shell.git ~/dotfiles
-cd ~/dotfiles/quickshell
+git clone --branch development https://github.com/Acebasein/nirvana-shell.git ~/nirvana-shell
+cd ~/nirvana-shell/quickshell
+./install.sh --dry-run    # the plan: changes nothing, no network
 ./install.sh
 ```
+
+Keep the checkout: `~/.config/quickshell` becomes a link to it (or use `--copy`). Upgrade your system fully first, or the installer will stop and ask you to (see [Packages](#packages)).
 
 The installer first works out a plan, reading only, and shows it: every package it would install, every file and folder it would create or change, and what it leaves for you to do by hand and why. Nothing happens until you agree to it (`--dry-run` shows the plan and stops, with no network access and nothing written). Then it:
 
 1. Installs the packages listed in [`dependencies.txt`](dependencies.txt) that are missing, with `pacman` (Quickshell, Qt6 extras, PipeWire, NetworkManager, BlueZ + `python-gobject` for the pairing agent, `cava`, `cliphist`, `grim`/`slurp`, `matugen`, Nerd Fonts, Noto incl. CJK, …); no AUR helper is needed. If everything is installed already, `pacman` isn't run at all. See [Packages](#packages) for when it won't install
-2. Fetches the Material Symbols icon font (unless it's already installed) and the Google Fonts used by the Art Deco, Gothic, Newspaper, Wasteland, Observatory, Abyss, Devaloka, Siege, Sekiro and Grimoire themes (and the brush faces of the Cave Abode and Wabi-sabi power menus) into `~/.local/share/fonts/quickshell-themes`; a font file there that's yours is kept
+2. Downloads the fonts listed in [`fonts.txt`](fonts.txt) that are missing (67 files, about 68 MB, for a first install) into `~/.local/share/fonts/quickshell-themes`: the type of the desktop themes and power menus, and the Material Symbols icon font (unless it's already installed). See [Fonts](#fonts)
 3. Symlinks the config to `~/.config/quickshell`. If something is there already, it's replaced only once you've said so on its own: interactively, a second question; with `--yes`, only with `--replace-existing` as well. What was there is moved into the run's backup folder (a symlink: only the link, never what it points to)
-4. Creates the data directories (`~/Pictures/wallpapers`, `~/Pictures/Screenshots`, `~/Videos/recordings`, …), links `setwall` into `~/.local/bin` (unless you have one), and registers the matugen template; creates your settings files from `defaults/` (see [Your settings](#your-settings)), and any missing `hyprland.lua` or matugen colour file in `~/.config` from `../dotfiles-defaults/` (a `hyprland.lua` only if you have no `hyprland.conf`)
+4. Creates the data directories (`~/Pictures/wallpapers`, `~/Pictures/screenshots`, `~/Videos/recordings`, …), links `setwall` into `~/.local/bin` (unless you have one), and registers the matugen template; creates your settings files from `defaults/` (see [Your settings](#your-settings)), and any missing `hyprland.lua` or matugen colour file in `~/.config` from `../dotfiles-defaults/` (a `hyprland.lua` only if you have no `hyprland.conf`)
 5. Copies `hypr/quickshell.lua` (keybinds, blur, animations, scale) into `~/.config/hypr` and adds `require("quickshell")` to your `hyprland.lua`. For niri it copies `niri/quickshell.kdl` (keybinds, the wallpaper's colours) and includes it at the end of your `config.kdl`
 6. Generates the notes drawer's IPC command list and asks for a GitHub username for the contributions widget
 
@@ -100,6 +106,14 @@ Packages are installed only on a fully upgraded system, so never as a partial up
 
 Nothing changes before any of these stops. `pacman` itself still asks before installing.
 
+#### Fonts
+
+[`fonts.txt`](fonts.txt) lists each font with its licence, size, SHA-256 checksum and the exact upstream commit it's taken from, so everyone gets the same files, whatever happens upstream later.
+
+- All the missing fonts are downloaded into the run's private backup folder and checked there, before any is installed. If one can't be downloaded, or isn't exactly the file listed, **no font is installed**: the installer sets up the rest, says which font failed and exits with status 1. Run it again to try the fonts again.
+- They're then put in place one at a time, journaled like every other change, so an interrupted run restores the same way. The downloads are removed from the backup folder as they're installed (after an interruption, those left there go when you remove the folder).
+- A font file of yours is never replaced. If one there has the same name but isn't this version's, the plan says so, and how to get this version's.
+
 | Flag | Effect |
 |---|---|
 | `-n`, `--dry-run` | Show the plan and stop: no network, nothing written |
@@ -113,6 +127,29 @@ Nothing changes before any of these stops. `pacman` itself still asks before ins
 | `--replace-existing` | Allow replacing an existing `~/.config/quickshell` |
 | `--update` | Disabled in this preview (see [Updating](#updating)) |
 | `--restore DIR` | Undo the run whose backup folder is `DIR` (see [Restoring](#restoring)) |
+
+### Preview limitations
+
+What this preview doesn't do yet, or hasn't been checked for:
+
+**Security**
+
+- **The screen doesn't lock by itself.** It never locks when idle, and only the shell's own *Sleep* buttons lock before suspending: closing the lid, `systemctl suspend` or anything else that suspends doesn't. Lock it yourself before leaving it.
+- **No polkit agent.** Apps that ask for administrator rights through polkit fail, often silently, unless you run an agent of your own. (`sudo` in a terminal works.)
+- **The AI chat and the anime, manga and novel readers haven't had a security review.** They run local servers and fetch from third-party sites. They need backends that a plain install doesn't set up (`--extras` does, for the readers); leave those out if you don't need them.
+
+**Features**
+
+- **Clipboard history isn't collected** (see [Clipboard Manager](#clipboard-manager)).
+- **`./install.sh --update` is disabled** (see [Updating](#updating)).
+- **Three fonts are missing.** Astral names `ESPACION`, and Neon Noir `Fragile Bombers` and `KogniGear`. We don't know their licences, so they aren't included or downloaded, and parts of those themes show other type.
+
+**Hardware and systems**
+
+- **Arch Linux is what this is made for.** Omarchy is tested too, and its own updater stays in charge there. Other distributions aren't supported.
+- **niri has had much less testing than Hyprland**, and has fewer features (see below).
+- **Panels are sized for monitor scale 1.** Fractional scaling and mixed-DPI setups aren't tested.
+- **NVIDIA needs setting up by you**: the starter configs set nothing for any graphics vendor. See [Hyprland's NVIDIA page](https://wiki.hypr.land/Nvidia/).
 
 ### Hyprland and niri
 
@@ -135,7 +172,7 @@ One shell runs on both. `services/Compositor.qml` tells which it's on and gives 
 `./install.sh --update` is **disabled in this preview**: with a symlinked install the checkout is the running shell's own config, and pulling into it can't yet be interrupted safely, nor undone. Until interruption-safe updates are done, update with git yourself, then let the installer catch up on setup:
 
 ```bash
-cd ~/nirvana-shell
+cd ~/nirvana-shell/quickshell
 git pull --ff-only
 ./install.sh --dry-run    # what the new version needs
 ./install.sh
@@ -181,16 +218,14 @@ The same goes for the files outside `quickshell/` that each install owns. They'r
 
 ### After installing
 
-1. Autostart the shell and clipboard history from your Hyprland config:
+1. If the installer made your `hyprland.lua` or `config.kdl`, it starts the shell already. With a config of your own, start it from there. In Hyprland's:
    ```lua
    hl.on("hyprland.start", function()
-       hl.exec_cmd("wl-paste --watch cliphist store")
        hl.exec_cmd("qs")
    end)
    ```
    Then log into Hyprland, or run `hyprctl reload`. In niri's `config.kdl`:
    ```kdl
-   spawn-sh-at-startup "wl-paste --watch cliphist store"
    spawn-sh-at-startup "exec ~/.config/quickshell/scripts/qs-nothp qs"
    ```
 2. Put a wallpaper in `~/Pictures/wallpapers` and run `setwall <file>` — it sets the wallpaper and generates the colour scheme with matugen.
@@ -540,15 +575,17 @@ Features:
 
 ## Clipboard Manager
 
-`components/ClipboardManager.qml` — centered overlay with three tabs.
+`modules/clipboard/ClipboardManager.qml` — centered overlay with three tabs.
 
 | Tab | Content |
 |---|---|
-| Clipboard | Recent clipboard history (read via `wl-paste`) |
+| Clipboard | Clipboard history, from `cliphist` (**nothing collects it yet**, see below) |
 | Emoji | Full emoji picker backed by `files/emoji.json` with category filter + search |
 | Kaomoji | Kaomoji list backed by `files/kaomoji.json` with search |
 
 Selecting any item copies it to the clipboard.
+
+Clipboard history isn't collected in this preview: the shell only does so in its isolated test environment, until it has privacy controls fit for daily use. The tab shows what `cliphist` holds already, which is nothing unless you run a collector of your own. Such a collector stores what you copy, passwords included, on disk.
 
 **IPC:** `qs ipc call clipboardManager changeVisible`
 

@@ -1,0 +1,53 @@
+# Downloads every font the installer fetches from its real address, and checks
+# its size, checksum, family and licence against quickshell/fonts.txt.
+#
+# Apart from the Tests workflow because it downloads about 70 MB: it runs when
+# something it checks changes, once a week (the files could go away), and by
+# hand. Tests checks the manifest itself, offline, on every push.
+#
+# Read-only, as Tests is: no secrets, no credentials kept, and nothing
+# installed but the tool that reads a font's name.
+
+name: Fonts
+
+on:
+  push:
+    branches: [development, main]
+    paths:
+      - quickshell/fonts.txt
+      - quickshell/install.sh
+      - .github/scripts/check-fonts.sh
+      - .github/workflows/fonts.yml
+  pull_request:
+    branches: [development, main]
+    paths:
+      - quickshell/fonts.txt
+      - quickshell/install.sh
+      - .github/scripts/check-fonts.sh
+      - .github/workflows/fonts.yml
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fonts-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  download:
+    name: Font downloads
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Make sure fc-scan is there
+        run: command -v fc-scan || { sudo apt-get update && sudo apt-get install -y --no-install-recommends fontconfig; }
+
+      - name: Download and check every font
+        run: .github/scripts/check-fonts.sh --download

@@ -31,6 +31,10 @@
 # upgraded system, and never by upgrading it: that's yours to do, with your
 # distribution's updater. --restore undoes file changes only, not packages
 # installed nor git changes. The checkout must be inside your home folder.
+#
+# Fonts come from fixed upstream revisions listed in fonts.txt. All the missing
+# ones are downloaded and checked (size and SHA-256) before any is installed:
+# if one fails, none is, the rest is still set up, and this exits with 1.
 set -euo pipefail
 umask 022
 
@@ -47,6 +51,7 @@ STATE="$STATE_HOME/nirvana-shell"
 BACKUPS="$STATE/backups"
 LOCK="$STATE/lock"
 MANIFEST="$SRC_DIR/dependencies.txt"
+FONTS="$SRC_DIR/fonts.txt"
 
 MODE=link
 DEPS=1
@@ -62,59 +67,6 @@ GITHUB_SET=0
 RESTORE_DIR=
 RESTORE=0
 ORIG_ARGS=("$@")
-
-# Type for the Art Deco, Cathedral, Broadsheet, Wasteland, Observatory,
-# Abyss, Devaloka, Siege and Grimoire desktop themes (Google Fonts, OFL/Apache),
-# fetched into ~/.local/share/fonts when missing.
-THEME_FONTS=(
-    ofl/limelight/Limelight-Regular.ttf
-    ofl/poiretone/PoiretOne-Regular.ttf
-    "ofl/josefinsans/JosefinSans[wght].ttf"
-    "ofl/josefinsans/JosefinSans-Italic[wght].ttf"
-    ofl/unifrakturmaguntia/UnifrakturMaguntia-Book.ttf
-    "ofl/grenzegotisch/GrenzeGotisch[wght].ttf"
-    "ofl/cinzel/Cinzel[wght].ttf"
-    "ofl/alegreya/Alegreya[wght].ttf"
-    "ofl/alegreya/Alegreya-Italic[wght].ttf"
-    "ofl/playfairdisplay/PlayfairDisplay[wght].ttf"
-    "ofl/playfairdisplay/PlayfairDisplay-Italic[wght].ttf"
-    ofl/oldstandardtt/OldStandard-{Regular,Bold,Italic}.ttf
-    ofl/anton/Anton-Regular.ttf
-    ofl/stardosstencil/StardosStencil-{Regular,Bold}.ttf
-    "ofl/bigshouldersstencil/BigShouldersStencil[opsz,wght].ttf"
-    ofl/barlowcondensed/BarlowCondensed-{Regular,Medium,SemiBold,Bold}.ttf
-    ofl/barlowsemicondensed/BarlowSemiCondensed-{Regular,Medium,SemiBold,Bold,Italic}.ttf
-    apache/specialelite/SpecialElite-Regular.ttf
-    ofl/imfellenglish/IMFeEN{rm,it}28P.ttf
-    ofl/imfellenglishsc/IMFeENsc28P.ttf
-    "ofl/ebgaramond/EBGaramond[wght].ttf"
-    "ofl/ebgaramond/EBGaramond-Italic[wght].ttf"
-    ofl/marcellussc/MarcellusSC-Regular.ttf
-    ofl/michroma/Michroma-Regular.ttf
-    ofl/b612/B612-{Regular,Bold,Italic}.ttf
-    ofl/b612mono/B612Mono-{Regular,Bold}.ttf
-    "ofl/eczar/Eczar[wght].ttf"
-    ofl/tirodevanagarisanskrit/TiroDevanagariSanskrit-{Regular,Italic}.ttf
-    ofl/germaniaone/GermaniaOne-Regular.ttf
-    "ofl/texturina/Texturina[opsz,wght].ttf"
-    "ofl/texturina/Texturina-Italic[opsz,wght].ttf"
-    ofl/mashanzheng/MaShanZheng-Regular.ttf
-    ofl/yujisyuku/YujiSyuku-Regular.ttf
-    ofl/zenoldmincho/ZenOldMincho-{Regular,Bold}.ttf
-    ofl/zenantique/ZenAntique-Regular.ttf
-    ofl/yujiboku/YujiBoku-Regular.ttf
-    ofl/pirataone/PirataOne-Regular.ttf
-    ofl/metamorphous/Metamorphous-Regular.ttf
-    ofl/spectral/Spectral-{Light,Regular,Italic,Medium,SemiBold,Bold}.ttf
-    ofl/spectralsc/SpectralSC-{Regular,Medium,SemiBold}.ttf
-    "ofl/orbitron/Orbitron[wght].ttf"
-    "ofl/rubik/Rubik[wght].ttf"
-    "ofl/rubik/Rubik-Italic[wght].ttf"
-)
-FONT_BASE=https://raw.githubusercontent.com/google/fonts/main
-# Icon font, fetched straight from Google so no AUR helper is needed; skipped
-# when the family is already installed (e.g. ttf-material-symbols-variable-git).
-SYMBOLS_FONT=https://raw.githubusercontent.com/google/material-design-icons/master/variablefont/MaterialSymbolsRounded%5BFILL,GRAD,opsz,wght%5D.ttf
 
 # venv path : pip packages (the paths are set in services/ReaderEnv.qml)
 VENVS=(
@@ -136,7 +88,7 @@ confirm() {
 
 cancelled() { warn "Cancelled, nothing was changed"; exit 1; }
 
-usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 
 # needs_value OPTION ARGS...: the option's value is there.
 needs_value() { (($# >= 2)) || die "$1 needs a value"; }
@@ -334,6 +286,56 @@ read_manifest() {
     ((${#PKG_ORDER[@]})) || die "the dependency manifest lists no packages"
 }
 
+# ── The font manifest ────────────────────────────────────────────────────────
+
+FONT_FILE=() # the names they're installed as, and for each: its URL, size,
+FONT_URL=()  # SHA-256 and licence
+FONT_SIZE=()
+FONT_SUM=()
+FONT_LICENCE=()
+read_fonts() {
+    local n=0 line type a b c rest size sum file path family url
+    declare -A src=() seen=()
+    [[ -f $FONTS && ! -L $FONTS ]] || die "the font manifest is missing: $FONTS"
+    while IFS= read -r line || [[ -n $line ]]; do
+        n=$((n + 1))
+        line=${line%%#*}
+        [[ $line =~ ^[[:space:]]*$ ]] && continue
+        type= a= b= c= rest=
+        read -r type a b c rest <<<"$line"
+        case $type in
+            source)
+                [[ -n $c && -z $rest ]] || die "$FONTS:$n: not a 'source NAME REPOSITORY COMMIT' line"
+                [[ $a =~ ^[a-z0-9-]+$ && -z ${src[$a]-} ]] || die "$FONTS:$n: not a new source name: $a"
+                [[ $b =~ ^https://raw\.githubusercontent\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] ||
+                    die "$FONTS:$n: not a GitHub raw-file address: $b"
+                [[ $c =~ ^[0-9a-f]{40}$ ]] || die "$FONTS:$n: not a full commit SHA: $c"
+                src[$a]=$b/$c ;;
+            font)
+                size=$c sum= file= path= family=
+                read -r sum file path family <<<"$rest"
+                [[ -n $family ]] || die "$FONTS:$n: not a 'font SOURCE LICENCE SIZE SHA256 FILE PATH FAMILY' line"
+                [[ -n ${src[$a]-} ]] || die "$FONTS:$n: unknown source $a"
+                case $b in OFL-1.1 | Apache-2.0) ;; *) die "$FONTS:$n: unknown licence $b" ;; esac
+                [[ $size =~ ^[1-9][0-9]{0,8}$ ]] || die "$FONTS:$n: not a size: $size"
+                [[ $sum =~ ^[0-9a-f]{64}$ ]] || die "$FONTS:$n: not a SHA-256: $sum"
+                [[ $path =~ ^[A-Za-z0-9][][A-Za-z0-9.,_/-]*\.ttf$ && $path != *..* && $path != *//* ]] ||
+                    die "$FONTS:$n: not a plain path to a .ttf: $path"
+                [[ $file == - ]] && file=${path##*/}
+                [[ $file =~ ^[A-Za-z0-9][][A-Za-z0-9.,_-]*\.ttf$ && $file != *..* ]] || die "$FONTS:$n: not a plain .ttf name: $file"
+                [[ $family =~ ^[A-Za-z0-9][A-Za-z0-9\ ]*$ ]] || die "$FONTS:$n: not a family name: $family"
+                [[ -z ${seen[$file]-} ]] || die "$FONTS:$n: $file is listed twice"
+                seen[$file]=1
+                url=${src[$a]}/$path
+                url=${url//\[/%5B}
+                url=${url//\]/%5D}
+                FONT_FILE+=("$file") FONT_URL+=("$url") FONT_SIZE+=("$size") FONT_SUM+=("$sum") FONT_LICENCE+=("$b") ;;
+            *) die "$FONTS:$n: neither a source nor a font line" ;;
+        esac
+    done <"$FONTS"
+    ((${#FONT_FILE[@]})) || die "the font manifest lists no fonts"
+}
+
 # The packages of these groups, in the manifest's order.
 manifest_pkgs() {
     local p g
@@ -355,7 +357,8 @@ declare -A PK=() # paths the plan creates (dir, file, link) or moves away (missi
 declare -A PK_FROM=() # planned copies and links: what their contents are
 MISSING_PKGS=()
 NEED_REPLACE=
-FETCHED=0
+FETCH=()       # the fonts to fetch: their numbers in FONT_FILE and the rest
+FONTS_FAILED=0 # one didn't download or check out, so none was installed
 CHECK_HYPR=0
 CHECK_NIRI=0
 
@@ -492,7 +495,7 @@ plan_text() { # DEST TEXT MODE DESC HOWTO
     add_act text "$1" $((${#TEXTS[@]} - 1)) "$3" "$4"
     PK[$1]=file
 }
-plan_fetch() { # URL DEST DESC
+plan_fetch() { # FONT-NUMBER DEST DESC
     [[ $(kind_of "$2") == missing ]] || return 0
     can_write "$2" "" || return 1
     add_act fetch "$2" "$1" 644 "$3"
@@ -577,22 +580,40 @@ plan_packages() {
     plan_run packages - "install ${#missing[@]} packages with pacman, once a check finds no pending updates: ${missing[*]}"
 }
 
+# The fonts not there yet: one step downloads and checks them all, then one
+# each puts them in place. A file of the same name is yours, whatever's in it.
 plan_fonts() {
     ((DEPS)) || return 0
-    local f name url
-    for f in "${THEME_FONTS[@]}"; do
-        name=${f##*/}
-        url=${f//\[/%5B}
-        url=${url//\]/%5D}
-        [[ $(kind_of "$FONT_DIR/$name") == missing ]] || continue
-        plan_fetch "$FONT_BASE/$url" "$FONT_DIR/$name" "fetch the font $name" && FETCHED=1
+    local i dest why bytes=0
+    local -a kept=()
+    for i in "${!FONT_FILE[@]}"; do
+        dest=$FONT_DIR/${FONT_FILE[i]}
+        case $(kind_of "$dest") in
+            missing) ;;
+            file)
+                [[ $(sha "$dest" 2>/dev/null) == "${FONT_SUM[i]}" ]] || kept+=("${FONT_FILE[i]}")
+                continue ;;
+            *) kept+=("${FONT_FILE[i]}"); continue ;;
+        esac
+        # Icons: any installed copy of the family does.
+        [[ ${FONT_FILE[i]} == MaterialSymbolsRounded.ttf ]] && fc-list -q 'Material Symbols Rounded' 2>/dev/null && continue
+        FETCH+=("$i")
+        bytes=$((bytes + FONT_SIZE[i]))
     done
-    name=MaterialSymbolsRounded.ttf
-    if ! fc-list -q 'Material Symbols Rounded' 2>/dev/null && [[ $(kind_of "$FONT_DIR/$name") == missing ]]; then
-        plan_fetch "$SYMBOLS_FONT" "$FONT_DIR/$name" "fetch the font Material Symbols Rounded" && FETCHED=1
+    ((${#kept[@]} == 0)) ||
+        note "kept in $(tilde "$FONT_DIR"), though not the same as this version's: ${kept[*]} (to have this version's, move them away and run this again)"
+    ((${#FETCH[@]})) || return 0
+    why=$(why_unsafe "$FONT_DIR/x")
+    if [[ -n $why ]]; then
+        skip "$why, so the ${#FETCH[@]} missing fonts aren't installed; without them the desktop themes and icons fall back to other type"
+        FETCH=()
+        return 0
     fi
-    ((FETCHED)) && plan_run fccache "$FONT_DIR" "refresh the font cache for $(tilde "$FONT_DIR")"
-    return 0
+    plan_run fonts - "download ${#FETCH[@]} fonts ($(((bytes + 500000) / 1000000)) MB) and check them all; if one fails, none is installed"
+    for i in "${FETCH[@]}"; do
+        plan_fetch "$i" "$FONT_DIR/${FONT_FILE[i]}" "install the font ${FONT_FILE[i]} (${FONT_LICENCE[i]})" || true
+    done
+    plan_run fccache "$FONT_DIR" "refresh the font cache for $(tilde "$FONT_DIR")"
 }
 
 # What's at a path, in words.
@@ -696,7 +717,7 @@ plan_matugen() {
 
 plan_helpers() {
     local d
-    for d in "$HOME/Pictures/wallpapers" "$HOME/Pictures/avatars" "$HOME/Pictures/Screenshots" \
+    for d in "$HOME/Pictures/wallpapers" "$HOME/Pictures/avatars" "$HOME/Pictures/screenshots" \
         "$HOME/Videos/recordings" "$HOME/.cache/quickshell" "$DATA_DIR" "$BIN_DIR"; do
         plan_dir "$d" || true
     done
@@ -956,6 +977,7 @@ new_temp() {
 content_step() {
     local id=$1 type=$2 path=$3 a=$4 b=$5 new mode before=missing after backup=- tmp
     new=$RUN/new/$id
+    [[ $type == fetch ]] && new=$RUN/fonts/${FONT_FILE[a]}
     safe_here "$path"
     case $type in
         copy | text | fetch)
@@ -981,17 +1003,14 @@ content_step() {
         text) printf '%s' "${TEXTS[a]}" >"$new" && mode=$b ;;
         replace_text) printf '%s' "${TEXTS[a]}" >"$new" ;;
         append) { cat -- "$RUN/$backup" && printf '%s' "${TEXTS[a]}"; } >"$new" ;;
-        fetch)
-            if ! curl -fsSL --proto '=https' -o "$new" -- "$a"; then
-                rm -f -- "$new"
-                warn "couldn't fetch $(tilde "$path"); the desktop themes that use it fall back to other type"
-                return 0
-            fi
-            mode=$b ;;
+        # Downloaded and checked already (fetch_fonts), and checked again below.
+        fetch) [[ -f $new && ! -L $new ]] && mode=$b ;;
     esac || die "couldn't prepare $(tilde "$path"); stopped before changing it"
     chmod "$mode" -- "$new"
     after=$(state_of "$new")
     pause "$id" prepared
+    [[ $type != fetch || $after == "file:$mode:${FONT_SUM[a]}" ]] ||
+        die "the downloaded ${FONT_FILE[a]} has changed since it was checked; stopped before installing it"
     jrnl intent "$id" "$type" "$path" "$before" "$after" "$backup"
     seam "$id" intent
     new_temp "$path" "$id"
@@ -1015,6 +1034,41 @@ content_step() {
     seam "$id" placed
     [[ $(state_of "$path") == "$after" ]] || die "$(tilde "$path") isn't as written; stopped"
     jrnl done "$id" ok
+    # The download was only on its way here: the journal has the font's path
+    # and checksum, and undoing this step only removes it, so nothing needs it.
+    if [[ $type == fetch ]]; then rm -f -- "$new"; fi
+}
+
+# Download every font in FETCH into the run's own folder, checking each one's
+# size and SHA-256. Fails at the first that doesn't download or match.
+fetch_fonts() {
+    local i n=0 f got
+    mkdir -m 700 -- "$RUN/fonts" || die "couldn't set up $(tilde "$RUN/fonts"); stopped"
+    for i in "${FETCH[@]}"; do
+        n=$((n + 1))
+        f=$RUN/fonts/${FONT_FILE[i]}
+        info "  $n of ${#FETCH[@]}: ${FONT_FILE[i]}"
+        # -q, first: your ~/.curlrc isn't read, so it can't turn certificate
+        # checks off or redirects on. Nothing past its size; at most 10 minutes
+        # a try, less if it stalls, and no new try after 2 minutes.
+        if ! curl -q -fsS --proto '=https' --connect-timeout 20 --max-time 600 --speed-limit 1000 --speed-time 30 \
+            --retry 2 --retry-max-time 120 --max-filesize "${FONT_SIZE[i]}" -o "$f" -- "${FONT_URL[i]}"; then
+            warn "couldn't download ${FONT_FILE[i]} from ${FONT_URL[i]}"
+            return 1
+        fi
+        if [[ ! -f $f || -L $f ]]; then warn "downloading ${FONT_FILE[i]} gave no file"; return 1; fi
+        got=$(stat -c %s -- "$f")
+        if [[ $got != "${FONT_SIZE[i]}" ]]; then
+            warn "${FONT_FILE[i]} is $got bytes, not the ${FONT_SIZE[i]} it should be"
+            return 1
+        fi
+        got=$(sha "$f")
+        if [[ $got != "${FONT_SUM[i]}" ]]; then
+            warn "${FONT_FILE[i]} isn't the file it should be (SHA-256 $got, not ${FONT_SUM[i]})"
+            return 1
+        fi
+        seam fonts "$n"
+    done
 }
 
 # The pending-update check before installing packages. pacman installs from
@@ -1072,7 +1126,19 @@ run_step() {
             sudo pacman -S --needed "${pkgs[@]}" || rc=$?
             jrnl done "$id" "$( ((rc)) && echo "failed:$rc" || echo ok)"
             ((rc == 0)) || die "pacman didn't install the packages (exit $rc); nothing else was changed" ;;
+        fonts)
+            jrnl intent "$id" run - fonts - -
+            seam "$id" intent
+            fetch_fonts || rc=$?
+            seam "$id" fetched
+            if ((rc)); then
+                FONTS_FAILED=1
+                rm -rf -- "$RUN/fonts"
+                warn "so no fonts are installed; going on with the rest"
+            fi
+            jrnl done "$id" "$( ((rc)) && echo "failed:$rc" || echo ok)" ;;
         fccache)
+            rmdir -- "$RUN/fonts" 2>/dev/null || true
             jrnl intent "$id" run - fccache - -
             fc-cache -f -- "$arg" >/dev/null 2>&1 || warn "fc-cache failed; new fonts show up after your next login"
             jrnl done "$id" ok ;;
@@ -1186,18 +1252,28 @@ on_exit() {
 }
 trap on_exit EXIT
 
+# A step only the fonts need: putting one in place, making their folders, or
+# refreshing their cache.
+font_step() {
+    local type path a b desc
+    IFS=$US read -r type path a b desc <<<"$1"
+    [[ $type == fetch || ( $type == run && $a == fccache ) || ( $type == dir && ( $path == "$FONT_DIR" || $path == "${FONT_DIR%/*}" ) ) ]]
+}
+
 # Make the plan: the packages first (after their check), then the rest.
 execute_plan() {
     local i rec
     ((${#ACT[@]})) || { info "Nothing to change"; return 0; }
     for i in "${!ACT[@]}"; do
         rec=${ACT[i]}
+        ((FONTS_FAILED)) && font_step "$rec" && continue
         if [[ $rec == run"$US"*"$US"packages"$US"* ]]; then package_check; fi
         start_run
         do_step $((i + 1)) "$rec"
     done
     jrnl complete
-    info "Done. This run's backup and journal: $(tilde "$RUN")"
+    ((FONTS_FAILED)) || info "Done. This run's backup and journal: $(tilde "$RUN")"
+    ((FONTS_FAILED)) && info "Done, but for the fonts. This run's backup and journal: $(tilde "$RUN")"
     info "To undo it: $SRC_DIR/install.sh --restore $RUN"
 }
 
@@ -1567,6 +1643,7 @@ if ((RESTORE)); then
 fi
 
 read_manifest
+read_fonts
 
 cat <<EOF
 Nirvana Shell installer
@@ -1603,3 +1680,10 @@ cat <<EOF
   *  Change the GitHub widget's user later with:
        qs ipc call github setUser <name>     (empty string disables it)
 EOF
+if ((FONTS_FAILED)); then
+    printf '\n'
+    warn "No fonts were installed: one couldn't be downloaded, or wasn't the file it should be (see above)."
+    warn "Everything else is set up. Run this again to try the fonts again: it only does what's missing."
+    warn "If a font keeps not being the file it should be, please report it: don't install it from there by hand."
+    exit 1
+fi
