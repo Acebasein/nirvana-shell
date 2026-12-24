@@ -28,12 +28,11 @@
 #     its callbacks) is one the text checks saw too;
 #   - niri: `niri validate` on the starter and the shell's key file;
 #   - no key bound twice in the niri files (text, always).
-# Seeding: install.sh's own seed_dotfiles(), run in a temporary home, creates
-# missing starters and leaves every existing config as it was.
+# Seeding (that existing configs are never touched) is tested by
+# quickshell/tests/installer.sh, which runs the installer itself.
 #
 # Exits 0 if all pass, 1 if a check failed, 2 if it couldn't check (a tool
-# strict mode needs is missing, or install.sh is no longer laid out as
-# expected). It reads the configs as text where it can't run them, so it
+# strict mode needs is missing, or the manifest has no packages for a part). It reads the configs as text where it can't run them, so it
 # accepts only the plain forms the starters use (string literals, local
 # variables); anything else in a key's command is a failure to read, not
 # a pass.
@@ -44,7 +43,7 @@ HYPR_START=$ROOT/dotfiles-defaults/hypr/hyprland.lua
 HYPR_SHELL=$ROOT/hypr/quickshell.lua
 NIRI_START=$ROOT/dotfiles-defaults/niri/config.kdl
 NIRI_SHELL=$ROOT/niri/quickshell.kdl
-INSTALLER=$ROOT/quickshell/install.sh
+MANIFEST=$ROOT/quickshell/dependencies.txt
 SCRIPTS=$ROOT/quickshell/scripts
 
 # What the keys and autostarts may run, and the package each comes from.
@@ -82,7 +81,7 @@ for c in awk grep sed sort uniq cut paste tr wc head tail cat cp mkdir find cmp 
     command -v "$c" >/dev/null || cant "$c is not installed"
 done
 printf 'x\n' | grep -qP '\Qx\E' 2>/dev/null || cant "grep can't match Perl-style patterns (grep -P)"
-for f in "$HYPR_START" "$HYPR_SHELL" "$NIRI_START" "$NIRI_SHELL" "$INSTALLER"; do
+for f in "$HYPR_START" "$HYPR_SHELL" "$NIRI_START" "$NIRI_SHELL" "$MANIFEST"; do
     [[ -r $f ]] || cant "$f not found"
 done
 
@@ -181,19 +180,16 @@ code_has() { # PREFIX NAME REGEX [grep options]
     grep -nE ${4-} -- "$3" "$1.code" | sed "s|^|$2:|"
 }
 
-# The words of NAME=( ... ) in install.sh, comments left out.
-installer_list() {
-    awk -v n="$1" '
-        !on && index($0, n "=(") == 1 { on = 1; $0 = substr($0, length(n) + 3) }
-        on { sub(/#.*/, ""); if (index($0, ")")) { print substr($0, 1, index($0, ")") - 1); exit } print }
-    ' "$INSTALLER" | tr -s ' \t' '\n\n' | sed '/^$/d'
-}
-for l in PACMAN_PKGS HYPR_PKGS NIRI_PKGS; do
-    installer_list "$l" >"$W/$l"
-    [[ -s $W/$l ]] || cant "no $l=( ... ) list in install.sh"
+# What install.sh installs, from the manifest it installs from: always (the
+# base and shell groups), and for each compositor.
+manifest_group() { awk -v g="$1" '$1 == "pkg" && $2 == g && $4 == "official" { print $3 }' "$MANIFEST"; }
+manifest_group base >"$W/base-pkgs"
+manifest_group shell >>"$W/base-pkgs"
+manifest_group hyprland >"$W/HYPR_PKGS"
+manifest_group niri >"$W/NIRI_PKGS"
+for l in base-pkgs HYPR_PKGS NIRI_PKGS; do
+    [[ -s $W/$l ]] || cant "the manifest has no packages for $l"
 done
-grep -q 'pkgs+=(quickshell)' "$INSTALLER" || cant "install.sh no longer adds quickshell as expected"
-{ cat "$W/PACMAN_PKGS"; echo quickshell; } >"$W/base-pkgs"
 
 # ── Commands ─────────────────────────────────────────────────────────────────
 # Each command a key or autostart runs, one per line, as "KIND<TAB>COMMAND"
@@ -332,7 +328,7 @@ commands_ok() {
                     if ! pkg=$(dep_pkg "$x"); then
                         fail "$name: '$cmd' runs $x, which isn't in this test's DEPS (add it, with its package, if the starter should run it)"
                     elif ! grep -qxF -- "$pkg" "$W/base-pkgs" && ! grep -qxF -- "$pkg" "$W/$list"; then
-                        fail "$name: '$cmd' needs $pkg, which install.sh doesn't install"
+                        fail "$name: '$cmd' needs $pkg, which install.sh doesn't install (it's not in dependencies.txt for this compositor)"
                     elif [[ -n $doc ]] && ! is_self "$x" && ! grep -qwF -- "$x" "$doc.com"; then
                         fail "$name: '$cmd' runs $x, which the starter's comments don't mention"
                     elif [[ -n $doc ]] && ! is_self "$x" && [[ $pkg != "$x" ]] && ! grep -qwF -- "$pkg" "$doc.com"; then
@@ -569,78 +565,6 @@ if need niri "niri validate on the niri starter"; then
         fail "niri validate: $(tail -n 5 <<<"$out")"
     fi
 fi
-
-# ── Seeding: existing configs are never touched ─────────────────────────────
-echo "## Seeding keeps existing configs"
-awk '/^seed_dotfiles\(\) *\{/ { on = 1 } on { print } on && /^\}/ { exit }' "$INSTALLER" >"$W/seed.sh"
-tail -n 1 "$W/seed.sh" | grep -qx '}' || cant "install.sh has no seed_dotfiles() as expected"
-seed_run() { # HOME-DIR HYPR NIRI: run install.sh's seed_dotfiles() there
-    env -i PATH="$PATH" bash -c '
-        set -u
-        info() { :; }
-        source "$1"
-        SRC_DIR=$2 CONFIG_HOME=$3 HYPR=$4 ON_HYPR=$4 NIRI=$5 ON_NIRI=$5
-        seed_dotfiles' seed "$W/seed.sh" "$ROOT/quickshell" "$1" "$2" "$3"
-}
-seed() { # the same, as a check of its own: it must succeed
-    local code
-    seed_run "$@"
-    code=$?
-    if ((code)); then fail "seeding (${1##*/}, Hyprland $2, niri $3) exited $code"; else ok "seeding (${1##*/}, Hyprland $2, niri $3) succeeded"; fi
-}
-# A file's or link's own metadata (the link itself, not what it points to).
-meta() { stat -c '%F %i %a %u %g %s %Y %N' -- "$1"; }
-# kept PATH SAVED-COPY SAVED-META: the same bytes and the same metadata.
-kept() { [[ -e $2 && $(meta "$1") == "$3" ]] && cmp -s -- "$1" "$2"; }
-fingerprint() { (cd "$1" && find . \( -type f -o -type l \) -printf '%p %y %l %i %T@ %m %s\n' | sort && find . -type f -print0 | sort -z | xargs -0r sha256sum); }
-D=$ROOT/dotfiles-defaults
-S=$W/seed
-mkdir -p "$S/empty" "$S/saved"
-
-seed "$S/empty" 1 1
-check "a new home gets the Hyprland starter" cmp -s "$D/hypr/hyprland.lua" "$S/empty/hypr/hyprland.lua"
-check "a new home gets the niri starter" cmp -s "$D/niri/config.kdl" "$S/empty/niri/config.kdl"
-before=$(fingerprint "$S/empty")
-seed "$S/empty" 1 1
-check "seeding again changes nothing" eval '[[ $(fingerprint "$S/empty") == "$before" ]]'
-
-# Existing configs: a file ending in a newline, and a link to one that
-# doesn't, both with old times and their own modes.
-mkdir -p "$S/mine/hypr" "$S/mine/niri" "$S/elsewhere"
-printf -- '-- mine\n' >"$S/mine/hypr/hyprland.lua"
-printf '// mine, no newline at the end' >"$S/elsewhere/config.kdl"
-ln -s "$S/elsewhere/config.kdl" "$S/mine/niri/config.kdl"
-chmod 640 "$S/mine/hypr/hyprland.lua"
-chmod 600 "$S/elsewhere/config.kdl"
-touch -d '2020-01-01 00:00:00' "$S/mine/hypr/hyprland.lua" "$S/elsewhere/config.kdl"
-touch -h -d '2020-01-01 00:00:00' "$S/mine/niri/config.kdl"
-cp -p "$S/mine/hypr/hyprland.lua" "$S/saved/hyprland.lua"
-cp -p "$S/elsewhere/config.kdl" "$S/saved/config.kdl"
-hyprland_meta=$(meta "$S/mine/hypr/hyprland.lua")
-link_meta=$(meta "$S/mine/niri/config.kdl")
-link_to=$(readlink -- "$S/mine/niri/config.kdl")
-target_meta=$(meta "$S/elsewhere/config.kdl")
-seed "$S/mine" 1 1
-check "an existing hyprland.lua keeps its bytes and metadata" kept "$S/mine/hypr/hyprland.lua" "$S/saved/hyprland.lua" "$hyprland_meta"
-check "an existing config.kdl link is still the same link, to the same place" \
-    eval '[[ -L $S/mine/niri/config.kdl && $(readlink -- "$S/mine/niri/config.kdl") == "$link_to" && $(meta "$S/mine/niri/config.kdl") == "$link_meta" ]]'
-check "what it points to keeps its bytes and metadata" kept "$S/elsewhere/config.kdl" "$S/saved/config.kdl" "$target_meta"
-files_in() { (cd "$1" && find . \( -type f -o -type l \) | sort); }
-expected=$( { echo ./hypr/hyprland.lua; echo ./niri/config.kdl; (cd "$D" && find . -type f); } | sort -u)
-check "only the missing files are added beside them" eval '[[ $(files_in "$S/mine") == "$expected" ]]'
-
-mkdir -p "$S/conf/hypr"
-printf '# hyprlang\n' >"$S/conf/hypr/hyprland.conf"
-touch -d '2020-01-01 00:00:00' "$S/conf/hypr/hyprland.conf"
-cp -p "$S/conf/hypr/hyprland.conf" "$S/saved/hyprland.conf"
-conf_meta=$(meta "$S/conf/hypr/hyprland.conf")
-seed "$S/conf" 1 0
-check "no hyprland.lua beside an existing hyprland.conf (it would hide it)" eval '[[ ! -e $S/conf/hypr/hyprland.lua && ! -L $S/conf/hypr/hyprland.lua ]]'
-check "the hyprland.conf keeps its bytes and metadata" kept "$S/conf/hypr/hyprland.conf" "$S/saved/hyprland.conf" "$conf_meta"
-check "nothing of niri's when niri isn't set up" eval '[[ ! -e $S/conf/niri ]]'
-mkdir -p "$S/nirionly"
-seed "$S/nirionly" 0 1
-check "nothing of Hyprland's when Hyprland isn't set up" eval '[[ ! -e $S/nirionly/hypr && -f $S/nirionly/niri/config.kdl ]]'
 
 echo
 if ((bad)); then echo "$n checks: some FAILED"; exit 1; fi

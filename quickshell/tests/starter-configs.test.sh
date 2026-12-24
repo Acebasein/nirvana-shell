@@ -33,7 +33,7 @@ mkdir -p "$TPL/quickshell/tests"
 cp -r "$ROOT/dotfiles-defaults" "$ROOT/hypr" "$ROOT/niri" "$TPL/"
 cp -r "$ROOT/quickshell/scripts" "$TPL/quickshell/"
 (cd "$ROOT" && find quickshell -path quickshell/packaging -prune -o -name '*.qml' -print0 | xargs -0 cp --parents -t "$TPL")
-cp "$ROOT/quickshell/install.sh" "$TPL/quickshell/"
+cp "$ROOT/quickshell/dependencies.txt" "$TPL/quickshell/"
 cp "$ROOT/quickshell/tests/starter-configs.sh" "$ROOT/quickshell/tests/hypr-starts.lua" "$TPL/quickshell/tests/"
 T=$W/case
 H=$T/dotfiles-defaults/hypr/hyprland.lua
@@ -50,9 +50,6 @@ replace_in() {
     [[ $text == *"$old"* ]] || { echo "     (test setup: $old not in $f)"; bad=1; return 1; }
     printf '%s' "${text/"$old"/"$new"}" >"$f"
 }
-# seed_guard REPLACEMENT: what seed_dotfiles() does with a config that exists.
-GUARD='[[ -e $CONFIG_HOME/$rel ]] && continue'
-seed_guard() { replace_in "$T/quickshell/install.sh" "$GUARD" "[[ -e \$CONFIG_HOME/\$rel ]] && { $1; continue; }"; }
 
 # expect NAME CODE PATTERN [lua]: the test exits CODE, with PATTERN in its
 # output; with lua, lua is on its PATH too.
@@ -112,7 +109,8 @@ fresh; hypr 'hl.bind("ALT + D", hl.dsp.exec_cmd("~/.config/quickshell/scripts/no
 fresh; chmod -x "$T/quickshell/scripts/screenshot"; expect "a shell script that isn't executable" 1 "scripts/screenshot, which isn't an executable script"
 fresh; sed -i 's/kitty, wpctl (wireplumber), brightnessctl,/kitty, wpctl (wireplumber),/' "$H"; expect "a program the comments don't name" 1 "runs brightnessctl, which the starter's comments don't mention"
 fresh; sed -i 's/wpctl (wireplumber)/wpctl/' "$H"; expect "a package the comments don't name" 1 "needs wireplumber, which the starter's comments don't mention"
-fresh; sed -i 's/ playerctl / /' "$T/quickshell/install.sh"; expect "a program install.sh doesn't install" 1 "needs playerctl, which install.sh doesn't install"
+fresh; sed -i '/^pkg  base  playerctl /d' "$T/quickshell/dependencies.txt"; expect "a program install.sh doesn't install" 1 "needs playerctl, which install.sh doesn't install"
+fresh; sed -i 's/^pkg  base  playerctl /pkg  extras  playerctl /' "$T/quickshell/dependencies.txt"; expect "one only --extras installs" 1 "needs playerctl, which install.sh doesn't install"
 fresh; hypr 'hl.exec_cmd ("kitty")'; expect "a space before ( still starts something (review finding)" 1 "FAIL hyprland.lua starts nothing at login but the shell"
 fresh; hypr 'hl.exec_cmd( "discord" )'; expect "spaces inside ( )" 1 "runs discord"
 fresh; hypr 'hl . exec_cmd("discord")'; expect "spaces around the dot" 1 "runs discord"
@@ -162,23 +160,6 @@ fresh; niri_bind 'Mod+D { spawn "kitty"; /-spawn "discord" }'; niri_bind 'Mod+L 
 fresh; niri_bind 'Mod+D /-{ spawn "discord"; }'; expect "a /- children block is commented out" 0 "all passed"
 fresh; niri 'spawn-at-startup "kitty" /-"discord"'; expect "a /- before an argument can't be read" 1 "FAIL niri files: every /- comment can be read"
 fresh; niri_bind 'Mod+D /-repeat=false { spawn "kitty"; }'; expect "a /- before a property can't be read" 1 "FAIL niri files: every /- comment can be read"
-
-echo "## Seeding"
-fresh; seed_guard 'echo >>"$CONFIG_HOME/$rel"'; expect "a newline added to an existing config (review finding)" 1 "FAIL an existing hyprland.lua keeps its bytes and metadata"
-fresh; seed_guard 'touch "$CONFIG_HOME/$rel"'; expect "an existing config touched" 1 "FAIL an existing hyprland.lua keeps its bytes and metadata"
-fresh; seed_guard 'chmod 644 "$CONFIG_HOME/$rel"'; expect "an existing config's mode changed" 1 "FAIL an existing hyprland.lua keeps its bytes and metadata"
-fresh; seed_guard 'cp -p "$CONFIG_HOME/$rel" "$CONFIG_HOME/$rel.tmp" && mv "$CONFIG_HOME/$rel.tmp" "$CONFIG_HOME/$rel"'; expect "an existing config replaced by an identical copy" 1 "FAIL an existing hyprland.lua keeps its bytes and metadata"
-fresh; seed_guard '[[ -L $CONFIG_HOME/$rel ]] && cp --remove-destination "$(readlink -f "$CONFIG_HOME/$rel")" "$CONFIG_HOME/$rel"'; expect "a link replaced by a copy of its file" 1 "FAIL an existing config.kdl link is still the same link"
-fresh; seed_guard '[[ -L $CONFIG_HOME/$rel ]] && ln -sfn /dev/null "$CONFIG_HOME/$rel"'; expect "a link pointed elsewhere" 1 "FAIL an existing config.kdl link is still the same link"
-fresh; seed_guard '[[ -L $CONFIG_HOME/$rel ]] && printf x >>"$CONFIG_HOME/$rel"'; expect "a write through a link" 1 "FAIL what it points to keeps its bytes and metadata"
-fresh; replace_in "$T/quickshell/install.sh" 'hypr/hyprland.lua && -e $CONFIG_HOME/hypr/hyprland.conf ]] && continue' 'hypr/hyprland.lua && -e $CONFIG_HOME/hypr/hyprland.conf ]] && { touch "$CONFIG_HOME/hypr/hyprland.conf"; continue; }'
-expect "an existing hyprland.conf touched" 1 "FAIL the hyprland.conf keeps its bytes and metadata"
-fresh; replace_in "$T/quickshell/install.sh" '    done < <(find "$base" -type f -print0)
-}' '    done < <(find "$base" -type f -print0)
-    return 3
-}'; expect "seeding that fails" 1 "FAIL seeding \\(empty, Hyprland 1, niri 1\\) exited 3"
-fresh; sed -i '/^seed_dotfiles() {/,/^}/{/hyprland.conf ]] \&\& continue/d}' "$T/quickshell/install.sh"; expect "seeding that hides a hyprland.conf" 1 "FAIL no hyprland.lua beside an existing hyprland.conf"
-fresh; sed -i 's/^seed_dotfiles() {/seed_starters() {/' "$T/quickshell/install.sh"; expect "no seed_dotfiles() to test" 2 "no seed_dotfiles\\(\\) as expected"
 
 echo "## Evaluated (lua)"
 fresh; hypr 'for _, k in ipairs({ "L" }) do hl.bind(mainMod .. " + " .. k, hl.dsp.exec_cmd("kitty")) end'

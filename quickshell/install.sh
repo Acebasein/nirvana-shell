@@ -1,54 +1,67 @@
 #!/usr/bin/env bash
-# Installer for this Quickshell config (Arch Linux + Hyprland or niri).
+# Nirvana Shell installer (Arch Linux + Hyprland or niri). Based on the
+# installer of Dhrruv Sharma's shell, https://github.com/dhrruvsharma/shell.
 #
-#   ./install.sh                 install packages, link config, set up helpers
-#   ./install.sh --copy          copy the config instead of symlinking it
-#   ./install.sh --no-deps       skip package installation
-#   ./install.sh --extras        also install optional tools (ollama, gh, go)
-#                                and the Python venvs for anime/manga/novel
-#   ./install.sh --no-hypr       don't add the Quickshell keybinds/blur/animations/scale
-#                                to ~/.config/hypr
-#   ./install.sh --no-niri       don't add the Quickshell keybinds and colours to
-#                                ~/.config/niri
-#   ./install.sh --compositor C  hyprland, niri or both: which to install and set up
-#                                (otherwise those already installed, or Hyprland)
-#   ./install.sh --github USER   GitHub username for the contributions widget
-#                                (asked interactively otherwise; blank disables it)
-#   ./install.sh --yes           don't prompt for confirmation
-#   ./install.sh --update        pull the latest changes and redo the setup steps
-#                                they need, keeping your settings (combines with
-#                                --no-deps, --no-hypr, --no-niri, --extras, --yes)
+#   ./install.sh                  plan the install, show the plan, then ask
+#   ./install.sh --dry-run        show the plan only: changes nothing, no network
+#   ./install.sh --copy           copy the config instead of symlinking it
+#   ./install.sh --no-deps        skip packages and fonts (lists what's missing)
+#   ./install.sh --extras         also install ollama, github-cli and go, and create
+#                                 the Python venvs for anime/manga/novel
+#   ./install.sh --no-hypr        leave ~/.config/hypr alone
+#   ./install.sh --no-niri        leave ~/.config/niri alone
+#   ./install.sh --compositor C   hyprland, niri or both: which to install and set up
+#                                 (otherwise those already installed, or Hyprland)
+#   ./install.sh --github USER    GitHub user for the contributions widget
+#                                 (asked otherwise; blank disables it)
+#   ./install.sh --yes            don't ask (an existing ~/.config/quickshell is
+#                                 still only replaced with --replace-existing)
+#   ./install.sh --replace-existing
+#                                 allow replacing an existing ~/.config/quickshell
+#   ./install.sh --restore DIR    undo the run whose backup folder is DIR
+#                                 (with --dry-run: show what it would do)
+#   (--update is disabled in this preview: see the README)
+#
+# Each change is planned first and shown; then, once you agree, made one step
+# at a time, each written to a journal before it's made, with a copy of what it
+# changes, in a backup folder of the run's own under
+# ~/.local/state/nirvana-shell/backups. Existing files are never followed
+# through symlinks, nor written where a folder on the way is one (checked
+# again right before each change). Packages are installed only on a fully
+# upgraded system, and never by upgrading it: that's yours to do, with your
+# distribution's updater. --restore undoes file changes only, not packages
+# installed nor git changes. The checkout must be inside your home folder.
 set -euo pipefail
+umask 022
 
-SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_DIR=${SRC_DIR%/*}
+HOME=${HOME%/}
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 TARGET="$CONFIG_HOME/quickshell"
 BIN_DIR="$HOME/.local/bin"
+DATA_DIR="$HOME/.local/share/quickshell"
+FONT_DIR="$HOME/.local/share/fonts/quickshell-themes"
+STATE="$STATE_HOME/nirvana-shell"
+BACKUPS="$STATE/backups"
+LOCK="$STATE/lock"
+MANIFEST="$SRC_DIR/dependencies.txt"
 
 MODE=link
 DEPS=1
 EXTRAS=0
 ASSUME_YES=0
+DRY=0
+REPLACE=0
 HYPR=1
 NIRI=1
 COMPOSITOR=
 GITHUB_USER=
-UPDATE=0
-FINISH_FROM=
+GITHUB_SET=0
+RESTORE_DIR=
+RESTORE=0
 ORIG_ARGS=("$@")
-
-PACMAN_PKGS=(
-    qt6-5compat qt6-imageformats qt6-multimedia qt6-multimedia-ffmpeg
-    pipewire wireplumber libpulse networkmanager bluez bluez-utils
-    brightnessctl playerctl cava cliphist wl-clipboard grim slurp wf-recorder power-profiles-daemon
-    matugen libnotify pacman-contrib jq curl lm_sensors python python-gobject mpv kitty
-    ttf-jetbrains-mono-nerd ttf-iosevka-nerd ttf-cascadia-code-nerd ttf-nerd-fonts-symbols
-    noto-fonts noto-fonts-cjk noto-fonts-emoji ttf-dejavu adwaita-fonts
-)
-# The compositors, with what the shell uses on each (the night light).
-HYPR_PKGS=(hyprland hyprsunset)
-NIRI_PKGS=(niri gammastep xwayland-satellite xdg-desktop-portal-gnome)
-EXTRA_PKGS=(ollama github-cli go)
 
 # Type for the Art Deco, Cathedral, Broadsheet, Wasteland, Observatory,
 # Abyss, Devaloka, Siege and Grimoire desktop themes (Google Fonts, OFL/Apache),
@@ -98,6 +111,7 @@ THEME_FONTS=(
     "ofl/rubik/Rubik[wght].ttf"
     "ofl/rubik/Rubik-Italic[wght].ttf"
 )
+FONT_BASE=https://raw.githubusercontent.com/google/fonts/main
 # Icon font, fetched straight from Google so no AUR helper is needed; skipped
 # when the family is already installed (e.g. ttf-material-symbols-variable-git).
 SYMBOLS_FONT=https://raw.githubusercontent.com/google/material-design-icons/master/variablefont/MaterialSymbolsRounded%5BFILL,GRAD,opsz,wght%5D.ttf
@@ -115,14 +129,17 @@ die()  { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
 
 confirm() {
     ((ASSUME_YES)) && return 0
-    read -rp "$1 [y/N] " reply
+    local reply
+    read -rp "$1 [y/N] " reply || return 1
     [[ $reply =~ ^([Yy]|[Yy][Ee][Ss])$ ]]
 }
 
-cancelled() { warn "Cancelled, nothing was changed (answer y to proceed, or pass --yes)"; exit 1; }
+cancelled() { warn "Cancelled, nothing was changed"; exit 1; }
 
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 
+# needs_value OPTION ARGS...: the option's value is there.
+needs_value() { (($# >= 2)) || die "$1 needs a value"; }
 while (($#)); do
     case $1 in
         --copy)    MODE=copy ;;
@@ -130,12 +147,16 @@ while (($#)); do
         --extras)  EXTRAS=1 ;;
         --no-hypr) HYPR=0 ;;
         --no-niri) NIRI=0 ;;
-        --compositor) COMPOSITOR=${2-}; shift ;;
-        --github)  GITHUB_USER=${2-}; shift ;;
+        --compositor) needs_value "$@"; COMPOSITOR=$2; shift ;;
+        --github)  needs_value "$@"; GITHUB_USER=$2; GITHUB_SET=1; shift ;;
         -y|--yes)  ASSUME_YES=1 ;;
-        --update)  UPDATE=1 ;;
-        # Internal: the updated script, run by the old one after pulling.
-        --finish-update) FINISH_FROM=${2-}; shift ;;
+        -n|--dry-run) DRY=1 ;;
+        --replace-existing) REPLACE=1 ;;
+        # Updating a live checkout isn't interruption-safe yet: off in the preview.
+        --update) die "--update is disabled in this preview (it isn't safe to interrupt yet). To update, pull the checkout with git yourself, then run ./install.sh --dry-run to see what setup that needs" ;;
+        --restore) (($# >= 2)) || die "--restore needs the backup folder to restore (see ls $BACKUPS)"
+            RESTORE=1; RESTORE_DIR=$2; shift ;;
+        --finish-update) die "--finish-update is disabled in this preview, with --update" ;;
         -h|--help) usage ;;
         *) die "unknown option: $1" ;;
     esac
@@ -143,6 +164,1350 @@ while (($#)); do
 done
 
 [[ $EUID -eq 0 ]] && die "run as your normal user, not root"
+
+# The checkout, as a path inside your home folder (which may be a symlink),
+# with no symlink below it: the installer works inside your home only.
+HOME_P=$(cd -- "$HOME" 2>/dev/null && pwd -P) || die "your home folder $HOME isn't there"
+[[ $SRC_DIR == "$HOME_P"/* ]] ||
+    die "the checkout ($SRC_DIR) must be inside your home folder, with no symlink on the way (clone it to ~/nirvana-shell, say); nothing was changed"
+SRC_DIR=$HOME/${SRC_DIR#"$HOME_P"/}
+REPO_DIR=${SRC_DIR%/*}
+((RESTORE)) && [[ -z $RESTORE_DIR ]] && die "--restore needs the backup folder to restore (see ls $STATE/backups)"
+
+# ── Small helpers ────────────────────────────────────────────────────────────
+
+US=$'\x1f'
+hex() { od -An -v -tx1 | tr -d ' \n'; }
+sha() { sha256sum -- "$1" | cut -d' ' -f1; }
+tilde() { if [[ $1 == "$HOME"/* ]]; then printf '~/%s' "${1#"$HOME"/}"; else printf '%s' "$1"; fi; }
+sync_file() { sync -- "$1" 2>/dev/null || sync; }
+rev() { git -C "$SRC_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown; }
+
+# A plain absolute path: no //, /./, /../, trailing /, tab, newline or \x1f.
+normal_path() {
+    local p=$1
+    [[ $p == /* && $p != *//* && $p != */./* && $p != */../* && $p != */. && $p != */.. &&
+        ( $p == / || $p != */ ) && $p != *$'\t'* && $p != *$'\n'* && $p != *"$US"* ]]
+}
+
+for p in "$HOME" "$CONFIG_HOME" "$STATE_HOME" "$SRC_DIR"; do
+    normal_path "$p" || die "not a plain path: $p"
+done
+for p in "$CONFIG_HOME" "$STATE_HOME"; do
+    [[ $p == "$HOME"/* ]] || die "$p is outside your home folder; this installer only writes inside it"
+done
+
+# A folder's whole contents, as one checksum: names, types, modes, link
+# targets and file contents (not times). Only reads: find doesn't follow
+# symlinks, so nothing outside the folder is looked at. Paths named in the
+# array TREE_SKIP (relative to the folder) are left out, with what's in them.
+TREE_SKIP=()
+tree_hash() {
+    (
+        cd -- "$1" || exit 1
+        {
+            find . -mindepth 1 \( -type l -printf 'l %m %P -> %l\0' \) -o \( -type d -printf 'd %m %P\0' \) \
+                -o \( -type f -printf 'f %m %P\0' \) -o -printf '? x %P\0'
+            find . -mindepth 1 -type f -exec sha256sum -z -- {} +
+        } | if ((${#TREE_SKIP[@]} || ${#TREE_AS[@]})); then tree_skip; else cat; fi | LC_ALL=C sort -z | sha256sum | cut -d' ' -f1
+    )
+}
+# The records of tree_hash, but those for paths in TREE_SKIP (or inside them),
+# and with the files in TREE_AS (path -> file:MODE:SHA256) as that says.
+declare -A TREE_AS=()
+tree_skip() {
+    local rec path s as
+    while IFS= read -r -d '' rec; do
+        if [[ $rec =~ ^[0-9a-f]{64}\ \ \./ ]]; then
+            path=${rec#*  ./}
+        elif [[ $rec == l\ * ]]; then
+            path=${rec#l * }
+            path=${path% -> *}
+        else
+            path=${rec#? * }
+        fi
+        for s in "${TREE_SKIP[@]}"; do
+            [[ $path == "$s" || $path == "$s"/* ]] && continue 2
+        done
+        if [[ -n ${TREE_AS[$path]-} ]]; then
+            as=${TREE_AS[$path]#file:}
+            if [[ $rec == f\ * ]]; then rec="f ${as%%:*} $path"; else rec="${as##*:}  ./$path"; fi
+        fi
+        printf '%s\0' "$rec"
+    done
+}
+
+# What's at a path: missing, file:MODE:SHA256, link:TARGET-IN-HEX,
+# dir:MODE:TREE-HASH or other. Links are never followed.
+state_of() {
+    local p=$1
+    if [[ -L $p ]]; then
+        printf 'link:%s' "$(printf '%s' "$(readlink -- "$p")" | hex)"
+    elif [[ -d $p ]]; then
+        printf 'dir:%s:%s' "$(stat -c %a -- "$p")" "$(tree_hash "$p")"
+    elif [[ -f $p ]]; then
+        printf 'file:%s:%s' "$(stat -c %a -- "$p")" "$(sha "$p")"
+    elif [[ -e $p ]]; then
+        printf other
+    else
+        printf missing
+    fi
+}
+
+# A folder only you can use, made if missing: not a symlink, yours, mode 700.
+private_dir() {
+    local d=$1 why
+    why=$(why_unsafe "$d")
+    [[ -z $why ]] || die "$why, so $(tilde "$d") can't be used safely; nothing was changed"
+    if [[ ! -e $d && ! -L $d ]]; then
+        ((DRY)) && return 0
+        mkdir -p -- "${d%/*}" && mkdir -m 700 -- "$d" || die "couldn't create $(tilde "$d")"
+    fi
+    [[ -d $d && ! -L $d ]] || die "$(tilde "$d") isn't a folder (or is a symlink); nothing was changed"
+    [[ $(stat -c %u -- "$d") == "$EUID" ]] || die "$(tilde "$d") isn't yours; nothing was changed"
+    [[ $(stat -c %a -- "$d") == 700 ]] || die "$(tilde "$d") should be private (chmod 700 it); nothing was changed"
+}
+
+# ── One run at a time ────────────────────────────────────────────────────────
+# Install, update and restore take $LOCK; a dry run only checks it.
+
+take_lock() {
+    if ((DRY)); then
+        [[ -f $LOCK && ! -L $LOCK ]] || return 0
+        exec 8<"$LOCK"
+        flock -n -s 8 || die "another install, update or restore is running"
+        return 0
+    fi
+    private_dir "$STATE"
+    private_dir "$BACKUPS"
+    [[ -L $LOCK ]] && die "$(tilde "$LOCK") is a symlink; nothing was changed"
+    exec 8>>"$LOCK" || die "couldn't open $(tilde "$LOCK")"
+    flock -n 8 || die "another install, update or restore is running; nothing was changed"
+}
+
+# Runs that stopped part-way (no "complete" in the journal, never restored).
+incomplete_runs() {
+    local d
+    [[ -d $BACKUPS && ! -L $BACKUPS ]] || return 0
+    for d in "$BACKUPS"/*/; do
+        d=${d%/}
+        [[ -f $d/journal.tsv ]] || continue
+        grep -qx complete "$d/journal.tsv" && continue
+        [[ -e $d/restored ]] && continue
+        printf '%s\n' "$d"
+    done
+}
+
+check_incomplete() {
+    local runs
+    runs=$(incomplete_runs)
+    [[ -z $runs ]] && return 0
+    warn "an earlier run stopped part-way; undo it first with:"
+    while IFS= read -r d; do warn "  $SRC_DIR/install.sh --restore $d"; done <<<"$runs"
+    warn "(or, if you've sorted it out yourself, remove its folder)"
+    ((DRY)) || die "nothing was changed"
+}
+
+# ── The dependency manifest ──────────────────────────────────────────────────
+
+declare -A PKG_GROUP=() PKG_SOURCE=()
+PKG_ORDER=()
+read_manifest() {
+    local n=0 line type group name source extra
+    [[ -f $MANIFEST && ! -L $MANIFEST ]] || die "the dependency manifest is missing: $MANIFEST"
+    while IFS= read -r line || [[ -n $line ]]; do
+        n=$((n + 1))
+        line=${line%%#*}
+        [[ $line =~ ^[[:space:]]*$ ]] && continue
+        type= group= name= source= extra=
+        read -r type group name source extra <<<"$line"
+        [[ $type == pkg && -n $source && -z $extra ]] || die "$MANIFEST:$n: not a 'pkg GROUP NAME SOURCE' line"
+        case $group in base | hyprland | niri | extras | shell | optional) ;; *) die "$MANIFEST:$n: unknown group $group" ;; esac
+        [[ $name =~ ^[a-z0-9@_+][a-z0-9@._+-]*$ ]] || die "$MANIFEST:$n: not a package name: $name"
+        case $source in official | aur) ;; *) die "$MANIFEST:$n: unknown source $source" ;; esac
+        [[ $source == aur && $group != optional ]] && die "$MANIFEST:$n: only optional packages may come from the AUR"
+        [[ -n ${PKG_GROUP[$name]-} ]] && die "$MANIFEST:$n: $name is listed twice"
+        PKG_GROUP[$name]=$group
+        PKG_SOURCE[$name]=$source
+        PKG_ORDER+=("$name")
+    done <"$MANIFEST"
+    ((${#PKG_ORDER[@]})) || die "the dependency manifest lists no packages"
+}
+
+# The packages of these groups, in the manifest's order.
+manifest_pkgs() {
+    local p g
+    for p in "${PKG_ORDER[@]}"; do
+        for g; do [[ ${PKG_GROUP[$p]} == "$g" ]] && printf '%s\n' "$p"; done
+    done
+}
+
+# ── The plan ─────────────────────────────────────────────────────────────────
+# Steps are planned first, reading only, then shown, then made. Each is
+# TYPE, PATH, two arguments and a description, joined by $US.
+
+ACT=()
+TEXTS=()
+SKIPS=()
+NOTES=()
+BLOCKS=()
+declare -A PK=() # paths the plan creates (dir, file, link) or moves away (missing)
+declare -A PK_FROM=() # planned copies and links: what their contents are
+MISSING_PKGS=()
+NEED_REPLACE=
+FETCHED=0
+CHECK_HYPR=0
+CHECK_NIRI=0
+
+add_act() {
+    ACT+=("$1$US$2$US$3$US$4$US$5")
+    [[ $2 == "$CONFIG_HOME"/hypr/* || $2 == "$CONFIG_HOME"/niri/* || $2 == "$TARGET" ]] && PK_ANY=1
+    return 0
+}
+PK_ANY=
+skip() { SKIPS+=("$*"); }
+note() { NOTES+=("$*"); }
+
+# The nearest of a path and its folders that the plan creates or moves away.
+planned_at() {
+    local a=$1
+    while [[ -n $a ]]; do
+        [[ -n ${PK[$a]+x} ]] && { printf '%s' "$a"; return 0; }
+        a=${a%/*}
+    done
+    return 1
+}
+
+# What is, or will be, at a path, links never followed. Inside a planned copy
+# (or link) it's what its source has; inside a planned new folder, or one moved
+# away, nothing yet.
+kind_of() {
+    local p=$1 a
+    if [[ -n ${PK[$p]+x} ]]; then printf '%s' "${PK[$p]}"; return; fi
+    if a=$(planned_at "$p"); then
+        [[ -n ${PK_FROM[$a]-} ]] || { printf missing; return; }
+        p=${PK_FROM[$a]}${p#"$a"}
+    fi
+    if [[ -L $p ]]; then printf link
+    elif [[ -d $p ]]; then printf dir
+    elif [[ -f $p ]]; then printf file
+    elif [[ -e $p ]]; then printf other
+    else printf missing
+    fi
+}
+
+# Everything is written inside your home (the checkout included).
+root_of() { printf '%s' "$HOME"; }
+
+# Why changing PATH now isn't safe, from what's on disk alone (not the plan):
+# a folder between your home and it is a symlink, not a folder, missing or
+# not yours (a missing one is fine: nothing below it can be there). Nothing
+# if it's safe. Checked right before every change.
+parents_bad() {
+    local p=$1 d=$HOME rest part
+    normal_path "$p" && [[ $p == "$HOME"/* ]] || { printf '%s is outside your home folder' "$p"; return; }
+    rest=${p#"$HOME"/}
+    [[ $rest == */* ]] || return 0
+    local -a parts
+    IFS=/ read -r -a parts <<<"${rest%/*}"
+    for part in "${parts[@]}"; do
+        d=$d/$part
+        if [[ -L $d ]]; then printf '%s is a symlink' "$(tilde "$d")"; return; fi
+        # Missing: nothing below it can be there, so nothing can be followed.
+        [[ -e $d ]] || return 0
+        [[ -d $d ]] || { printf "%s isn't a folder" "$(tilde "$d")"; return; }
+        [[ $(stat -c %u -- "$d") == "$EUID" ]] || { printf "%s isn't yours" "$(tilde "$d")"; return; }
+    done
+}
+# safe_here PATH: stop if changing PATH isn't safe now.
+safe_here() {
+    local why
+    why=$(parents_bad "$1")
+    [[ -z $why ]] || die "$why, so $(tilde "$1") isn't changed; stopped"
+}
+
+# Why PATH can't be written safely (a folder on the way is a symlink, not a
+# folder, or not yours), or nothing. Folders still missing are fine: they
+# get created.
+why_unsafe() {
+    local p=$1 root d k
+    normal_path "$p" || { printf '%s is not a plain path' "$p"; return; }
+    root=$(root_of "$p")
+    [[ $p == "$root"/* ]] || { printf '%s is outside %s' "$(tilde "$p")" "$(tilde "$root")"; return; }
+    local -a chain=()
+    d=${p%/*}
+    while [[ $d != "$root" ]]; do chain=("$d" "${chain[@]}"); d=${d%/*}; done
+    for d in "${chain[@]}"; do
+        k=$(kind_of "$d")
+        case $k in
+            dir)
+                planned_at "$d" >/dev/null && continue
+                [[ $(stat -c %u -- "$d") == "$EUID" ]] || { printf "%s isn't yours" "$(tilde "$d")"; return; } ;;
+            missing) return ;;
+            link) printf '%s is a symlink' "$(tilde "$d")"; return ;;
+            *) printf "%s isn't a folder" "$(tilde "$d")"; return ;;
+        esac
+    done
+}
+
+# plan_dir PATH: a folder, created with any missing above it.
+plan_dir() {
+    local p=$1 why k
+    [[ $p == "$(root_of "$p")" ]] && return 0
+    why=$(why_unsafe "$p")
+    [[ -z $why ]] || { skip "$why: $(tilde "$p") not created"; return 1; }
+    k=$(kind_of "$p")
+    case $k in
+        dir)
+            planned_at "$p" >/dev/null || [[ $(stat -c %u -- "$p") == "$EUID" ]] || { skip "$(tilde "$p") isn't yours: left alone"; return 1; } ;;
+        missing)
+            [[ ${p%/*} == "$(root_of "$p")" ]] || plan_dir "${p%/*}" || return 1
+            add_act dir "$p" - - "create the folder $(tilde "$p")"
+            PK[$p]=dir ;;
+        link) skip "$(tilde "$p") is a symlink: left alone"; return 1 ;;
+        *) skip "$(tilde "$p") isn't a folder: left alone"; return 1 ;;
+    esac
+}
+
+# can_write PATH HOW-TO: PATH's folders are safe (made if missing), or a
+# skip saying what to do by hand.
+can_write() {
+    local p=$1 howto=$2 why
+    why=$(why_unsafe "$p")
+    [[ -z $why ]] || { skip "$why, so $(tilde "$p") is left alone${howto:+; $howto}"; return 1; }
+    plan_dir "${p%/*}" || { [[ -n $howto ]] && skip "so $(tilde "$p") is left alone; $howto"; return 1; }
+}
+
+# New files, links and folders: only where nothing is (not even a link).
+plan_copy() { # SRC DEST MODE DESC HOWTO
+    [[ $(kind_of "$2") == missing ]] || return 0
+    can_write "$2" "${5-}" || return 1
+    add_act copy "$2" "$1" "$3" "$4"
+    PK[$2]=file
+}
+plan_text() { # DEST TEXT MODE DESC HOWTO
+    [[ $(kind_of "$1") == missing ]] || return 0
+    can_write "$1" "${5-}" || return 1
+    TEXTS+=("$2")
+    add_act text "$1" $((${#TEXTS[@]} - 1)) "$3" "$4"
+    PK[$1]=file
+}
+plan_fetch() { # URL DEST DESC
+    [[ $(kind_of "$2") == missing ]] || return 0
+    can_write "$2" "" || return 1
+    add_act fetch "$2" "$1" 644 "$3"
+    PK[$2]=file
+}
+plan_link() { # TARGET DEST DESC HOWTO
+    [[ $(kind_of "$2") == missing ]] || return 0
+    can_write "$2" "${4-}" || return 1
+    add_act link "$2" "$1" - "$3"
+    PK[$2]=link
+    PK_FROM[$2]=$1
+}
+plan_tree() { # SRC DEST DESC
+    can_write "$2" "" || return 1
+    add_act tree "$2" "$1" - "$3"
+    PK[$2]=dir
+    PK_FROM[$2]=$1
+}
+# Changes to existing files: only regular files, never through a link.
+modifiable() { # PATH HOW-TO
+    local why k
+    k=$(kind_of "$1")
+    [[ $k == file ]] && ! planned_at "$1" >/dev/null || { skip "$(tilde "$1") is a symlink or not a file, so it's left alone${2:+; $2}"; return 1; }
+    why=$(why_unsafe "$1")
+    [[ -z $why ]] || { skip "$why, so $(tilde "$1") is left alone${2:+; $2}"; return 1; }
+}
+plan_append() { # DEST TEXT DESC HOWTO
+    modifiable "$1" "${4-}" || return 1
+    TEXTS+=("$2")
+    add_act append "$1" $((${#TEXTS[@]} - 1)) - "$3"
+}
+plan_replace() { # DEST SRC DESC HOWTO
+    modifiable "$1" "${4-}" || return 1
+    add_act replace "$1" "$2" - "$3"
+}
+plan_replace_text() { # DEST TEXT DESC
+    modifiable "$1" "" || return 1
+    TEXTS+=("$2")
+    add_act replace_text "$1" $((${#TEXTS[@]} - 1)) - "$3"
+}
+plan_remove() { # PATH DESC
+    modifiable "$1" "" || return 1
+    add_act remove "$1" - - "$2"
+    PK[$1]=missing
+}
+plan_run() { # WHAT ARG DESC
+    add_act run "-" "$1" "$2" "$3"
+}
+
+# ── Planning each part ──────────────────────────────────────────────────────
+
+plan_packages() {
+    local -a want missing
+    local groups=(base) out rc=0
+    ((ON_HYPR)) && groups+=(hyprland)
+    ((ON_NIRI)) && groups+=(niri)
+    ((EXTRAS)) && groups+=(extras)
+    mapfile -t want < <(manifest_pkgs "${groups[@]}")
+    # quickshell and quickshell-git conflict; keep whichever is already installed
+    command -v qs >/dev/null || mapfile -t -O "${#want[@]}" want < <(manifest_pkgs shell)
+
+    if ! command -v pacman >/dev/null; then
+        ((DEPS)) && die "pacman not found: this installer targets Arch Linux (--no-deps sets up the config alone)"
+        note "pacman not found: no packages checked"
+        return
+    fi
+    out=$(pacman -T -- "${want[@]}") || rc=$?
+    case $rc in
+        0) missing=() ;;
+        127) mapfile -t missing <<<"$out" ;;
+        *) die "pacman couldn't check which packages are installed (exit $rc)" ;;
+    esac
+    if ((${#missing[@]} == 0)); then
+        note "all ${#want[@]} packages are installed already: pacman isn't needed"
+        return
+    fi
+    if ! ((DEPS)); then
+        note "not installed (--no-deps): ${missing[*]}"
+        return
+    fi
+    MISSING_PKGS=("${missing[@]}")
+    plan_run packages - "install ${#missing[@]} packages with pacman, once a check finds no pending updates: ${missing[*]}"
+}
+
+plan_fonts() {
+    ((DEPS)) || return 0
+    local f name url
+    for f in "${THEME_FONTS[@]}"; do
+        name=${f##*/}
+        url=${f//\[/%5B}
+        url=${url//\]/%5D}
+        [[ $(kind_of "$FONT_DIR/$name") == missing ]] || continue
+        plan_fetch "$FONT_BASE/$url" "$FONT_DIR/$name" "fetch the font $name" && FETCHED=1
+    done
+    name=MaterialSymbolsRounded.ttf
+    if ! fc-list -q 'Material Symbols Rounded' 2>/dev/null && [[ $(kind_of "$FONT_DIR/$name") == missing ]]; then
+        plan_fetch "$SYMBOLS_FONT" "$FONT_DIR/$name" "fetch the font Material Symbols Rounded" && FETCHED=1
+    fi
+    ((FETCHED)) && plan_run fccache "$FONT_DIR" "refresh the font cache for $(tilde "$FONT_DIR")"
+    return 0
+}
+
+# What's at a path, in words.
+describe() {
+    if [[ -L $1 ]]; then
+        if [[ -e $1 ]]; then printf 'a symlink to %s' "$(readlink -- "$1")"; else printf 'a symlink to %s, which is missing' "$(readlink -- "$1")"; fi
+    elif [[ -d $1 ]]; then printf 'a folder'
+    else printf 'a file'
+    fi
+}
+
+plan_config() {
+    if [[ -L $TARGET && $(readlink -- "$TARGET") == "$SRC_DIR" ]] || [[ $TARGET == "$SRC_DIR" ]]; then
+        note "the config already lives at $(tilde "$TARGET")"
+        return 0
+    fi
+    plan_dir "$CONFIG_HOME" || die "${SKIPS[-1]}, so $(tilde "$TARGET") can't be set up safely; nothing was changed"
+    if [[ -e $TARGET || -L $TARGET ]]; then
+        NEED_REPLACE="$(tilde "$TARGET") is $(describe "$TARGET")"
+        if ((ASSUME_YES && !REPLACE)); then
+            BLOCKS+=("$NEED_REPLACE: run again with --replace-existing to replace it (it's moved into the backup folder)")
+        fi
+        local what="move $(tilde "$TARGET") ($(describe "$TARGET")) into the backup folder"
+        [[ -L $TARGET ]] && what+=" (only the link: what it points to is left alone)"
+        add_act move "$TARGET" - - "$what"
+        PK[$TARGET]=missing
+    fi
+    if [[ $MODE == link ]]; then
+        plan_link "$SRC_DIR" "$TARGET" "link $(tilde "$TARGET") -> $(tilde "$SRC_DIR")" || die "can't link $(tilde "$TARGET")"
+    else
+        plan_tree "$SRC_DIR" "$TARGET" "copy $(tilde "$SRC_DIR") to $(tilde "$TARGET")" || die "can't copy to $(tilde "$TARGET")"
+    fi
+}
+
+# Where the shell's own files are: the checkout for a link, the copy otherwise.
+config_root() { if [[ $MODE == link ]]; then printf '%s' "$SRC_DIR"; else printf '%s' "$TARGET"; fi; }
+
+# The shell's runtime state (bar layout, desktop theme, widgets, colours, …)
+# isn't tracked: each install keeps its own, starting from defaults/.
+plan_state() {
+    local src rel root mode
+    root=$(config_root)
+    while IFS= read -r -d '' src; do
+        rel=${src#"$SRC_DIR/defaults/"}
+        mode=644
+        # It's for your Spotify cookie: only yours to read
+        [[ $rel == lyrics.json ]] && mode=600
+        plan_copy "$src" "$root/$rel" "$mode" "create $rel from defaults/" || true
+    done < <(find "$SRC_DIR/defaults" -type f -print0 | sort -z)
+}
+
+# Files outside quickshell/ that each install owns: hyprland.lua, niri's
+# config.kdl and the colour files matugen writes. Created from the repo's
+# dotfiles-defaults/ when missing, never touched again (git ignores them).
+plan_dotfiles() {
+    local base=$REPO_DIR/dotfiles-defaults src rel dest
+    [[ -d $base ]] || return 0
+    while IFS= read -r -d '' src; do
+        rel=${src#"$base/"}
+        dest=$CONFIG_HOME/$rel
+        if [[ $rel == hypr/* ]]; then
+            ((HYPR && ON_HYPR)) || continue
+            # Hyprland prefers hyprland.lua, so a new one would hide your hyprland.conf
+            [[ $rel == hypr/hyprland.lua && ( -e $CONFIG_HOME/hypr/hyprland.conf || -L $CONFIG_HOME/hypr/hyprland.conf ) ]] && continue
+        fi
+        if [[ $rel == niri/* ]]; then
+            ((NIRI && ON_NIRI)) || continue
+        fi
+        if [[ -L $dest && ! -e $dest ]]; then
+            skip "$(tilde "$dest") is a symlink to a missing file ($(readlink -- "$dest")), so it's left alone; to use the starter, copy $(tilde "$src") there yourself"
+            continue
+        fi
+        plan_copy "$src" "$dest" 644 "create $(tilde "$dest") from dotfiles-defaults/" \
+            "to use the starter, copy $(tilde "$src") there yourself" || true
+    done < <(find "$base" -type f -print0 | sort -z)
+}
+
+MATUGEN_ADD=
+# matugen_template NAME INPUT OUTPUT: register a template in matugen's config
+# (all of them added in one step, by plan_matugen).
+matugen_template() {
+    local conf=$CONFIG_HOME/matugen/config.toml
+    [[ $(kind_of "$conf") == file && -z ${PK[$conf]+x} ]] && grep -qs "^\[templates\.$1\]" "$conf" && return 0
+    MATUGEN_ADD+=$(printf '\n[templates.%s]\ninput_path  = "%s"\noutput_path = "%s"\n' "$1" "$2" "$3")$'\n'
+}
+plan_matugen() {
+    local conf=$CONFIG_HOME/matugen/config.toml add=
+    # matugen 4 refuses a config without a [config] table ("missing field
+    # `config`"), even for --dry-run, which leaves the picker's cards grey
+    # and every wallpaper change uncoloured.
+    if ! { [[ $(kind_of "$conf") == file ]] && grep -qs '^\[config\]' "$conf"; }; then add=$'\n[config]\n'; fi
+    add+=$MATUGEN_ADD
+    [[ -n $add ]] || return 0
+    case $(kind_of "$conf") in
+        missing) plan_text "$conf" "${add#$'\n'}" 644 "create $(tilde "$conf") with the shell's templates" \
+            "add these to matugen's config yourself:$add" || true ;;
+        *) plan_append "$conf" "$add" "add the shell's templates to $(tilde "$conf")" \
+            "add these to it yourself:$add" || true ;;
+    esac
+}
+
+plan_helpers() {
+    local d
+    for d in "$HOME/Pictures/wallpapers" "$HOME/Pictures/avatars" "$HOME/Pictures/Screenshots" \
+        "$HOME/Videos/recordings" "$HOME/.cache/quickshell" "$DATA_DIR" "$BIN_DIR"; do
+        plan_dir "$d" || true
+    done
+    plan_state
+    plan_dotfiles
+
+    local link=$BIN_DIR/setwall want=$TARGET/scripts/setwall
+    if [[ -L $link && $(readlink -- "$link") == "$want" ]]; then
+        :
+    elif [[ -e $link || -L $link ]]; then
+        skip "$(tilde "$link") is there already ($(describe "$link")), so it's left alone; the shell's setwall is $(tilde "$want")"
+    else
+        plan_link "$want" "$link" "link $(tilde "$link") -> $(tilde "$want")" "link it yourself: ln -s $want $link" || true
+    fi
+    [[ :$PATH: == *":$BIN_DIR:"* ]] || note "$(tilde "$BIN_DIR") is not on your PATH"
+
+    local mg=$CONFIG_HOME/matugen/templates
+    plan_copy "$SRC_DIR/scripts/matugen/quickshell.json.hbs" "$mg/quickshell.json.hbs" 644 \
+        "install the matugen template quickshell.json.hbs" || true
+    matugen_template quickshell "~/.config/matugen/templates/quickshell.json.hbs" "~/.config/quickshell/colors/Colors.json"
+}
+
+# hypr/quickshell.lua (next to quickshell/ in the repo) holds only what the
+# shell needs: keybinds, blur, animations and scale. It is added to your own
+# hyprland.lua with require("quickshell"); nothing else is touched.
+plan_hypr() {
+    local src=$REPO_DIR/hypr/quickshell.lua dst=$CONFIG_HOME/hypr main ql how
+    main=$dst/hyprland.lua
+    ql=$dst/quickshell.lua
+    how="copy $(tilde "$src") to $(tilde "$ql") and add require(\"quickshell\") to your Hyprland config yourself"
+    [[ -f $src ]] || { skip "the repo is missing hypr/quickshell.lua: Hyprland not set up"; return; }
+    if [[ $(realpath -m -- "$ql") == "$src" ]]; then
+        note "Hyprland already uses $(tilde "$src")"
+        return
+    fi
+    case $(kind_of "$main") in
+        file) ;;
+        missing)
+            # Creating hyprland.lua would make Hyprland ignore an existing hyprland.conf
+            skip "no $(tilde "$main"): $how"
+            return ;;
+        *) skip "$(tilde "$main") is a symlink or not a file, so it's left alone; $how"; return ;;
+    esac
+    local why
+    why=$(why_unsafe "$main")
+    [[ -z $why ]] || { skip "$why, so Hyprland isn't set up; $how"; return; }
+    case $(kind_of "$ql") in
+        missing) plan_copy "$src" "$ql" 644 "copy hypr/quickshell.lua (the shell's keys, blur, animations, scale) to $(tilde "$dst")" "$how" || return ;;
+        file)
+            [[ -n ${PK[$ql]+x} ]] || cmp -s "$src" "$ql" ||
+                plan_replace "$ql" "$src" "update $(tilde "$ql") from the repo (yours is kept in the backup)" "$how" || return ;;
+        *) skip "$(tilde "$ql") is a symlink or not a file, so it's left alone; $how"; return ;;
+    esac
+    if [[ -n ${PK[$main]+x} ]]; then
+        grep -qs 'require("quickshell")' "$REPO_DIR/dotfiles-defaults/hypr/hyprland.lua" ||
+            die "the starter hyprland.lua doesn't require quickshell"
+    elif ! grep -qs 'require("quickshell")' "$main"; then
+        plan_append "$main" $'\n-- Quickshell keybinds, blur, animations and scale\nrequire("quickshell")\n' \
+            "add require(\"quickshell\") to $(tilde "$main")" "$how" || return
+    fi
+    CHECK_HYPR=1
+}
+
+# The same for niri: niri/quickshell.kdl (keybinds, and the colours matugen
+# writes) next to your config.kdl, included at its end.
+plan_niri() {
+    local src=$REPO_DIR/niri/quickshell.kdl dst=$CONFIG_HOME/niri main qk how inc='^\s*include .*"(\./)?quickshell\.kdl"'
+    main=$dst/config.kdl
+    qk=$dst/quickshell.kdl
+    how="copy $(tilde "$src") to $(tilde "$qk") and include it from your niri config yourself"
+    [[ -f $src ]] || { skip "the repo is missing niri/quickshell.kdl: niri not set up"; return; }
+    case $(kind_of "$main") in
+        file) ;;
+        missing) skip "no $(tilde "$main"): start niri once, or $how"; return ;;
+        *) skip "$(tilde "$main") is a symlink or not a file, so it's left alone; $how"; return ;;
+    esac
+    local why
+    why=$(why_unsafe "$main")
+    [[ -z $why ]] || { skip "$why, so niri isn't set up; $how"; return; }
+    if [[ $(realpath -m -- "$qk") != "$src" ]]; then
+        case $(kind_of "$qk") in
+            missing) plan_copy "$src" "$qk" 644 "copy niri/quickshell.kdl (the shell's keys, the wallpaper's colours) to $(tilde "$dst")" "$how" || return ;;
+            file)
+                [[ -n ${PK[$qk]+x} ]] || cmp -s "$src" "$qk" ||
+                    plan_replace "$qk" "$src" "update $(tilde "$qk") from the repo (yours is kept in the backup)" "$how" || return ;;
+            *) skip "$(tilde "$qk") is a symlink or not a file, so it's left alone; $how"; return ;;
+        esac
+    fi
+    if [[ -n ${PK[$main]+x} ]]; then
+        grep -qsE "$inc" "$REPO_DIR/dotfiles-defaults/niri/config.kdl" || die "the starter config.kdl doesn't include quickshell.kdl"
+    elif ! grep -qsE "$inc" "$main"; then
+        plan_append "$main" $'\n// Quickshell keybinds, and the wallpaper\'s colours\ninclude "quickshell.kdl"\n' \
+            "include quickshell.kdl in $(tilde "$main")" "$how" || return
+    fi
+    local tpl=$REPO_DIR/matugen/templates/niri.kdl
+    if [[ -f $tpl ]]; then
+        plan_copy "$tpl" "$CONFIG_HOME/matugen/templates/niri.kdl" 644 "install the matugen template niri.kdl" || true
+        matugen_template niri "~/.config/matugen/templates/niri.kdl" "~/.config/niri/colors.kdl"
+    fi
+    CHECK_NIRI=1
+}
+
+plan_ipc() {
+    local out
+    out=$(config_root)/ipc-commands.json
+    case $(kind_of "$out") in
+        missing | file) ;;
+        *) skip "$(tilde "$out") is a symlink or not a file: the notes drawer's IPC list isn't generated"; return ;;
+    esac
+    [[ -z $(why_unsafe "$out") ]] || { skip "$(why_unsafe "$out"): the notes drawer's IPC list isn't generated"; return; }
+    # Only when missing, or older than what it's made from (the shell's files
+    # and the key files).
+    if [[ -f $out && -z ${PK_ANY-} ]] && [[ -z $(find "$SRC_DIR" "$REPO_DIR/hypr" "$REPO_DIR/niri" "$CONFIG_HOME/hypr" "$CONFIG_HOME/niri" \
+        -newer "$out" \( -name '*.qml' -o -name '*.lua' -o -name '*.kdl' -o -name '*.py' \) -print -quit 2>/dev/null) ]]; then
+        return 0
+    fi
+    plan_run ipc "$out" "generate the notes drawer's IPC list, $(tilde "$out")"
+}
+
+plan_github() {
+    local file=$DATA_DIR/github.json user=$GITHUB_USER text
+    if ! ((GITHUB_SET)); then
+        [[ -e $file || -L $file ]] && { note "the GitHub widget is set up already ($(tilde "$file"))"; return; }
+        if ((DRY)); then
+            note "would ask for a GitHub username for the contributions widget"
+            return
+        fi
+        ((ASSUME_YES)) || read -rp "GitHub username for the contributions widget (blank to disable): " user || user=
+    fi
+    [[ -z $user || $user =~ ^[A-Za-z0-9-]+$ ]] || die "invalid GitHub username: $user"
+    text=$(printf '{\n    "username": "%s"\n}\n' "$user")$'\n'
+    case $(kind_of "$file") in
+        missing) plan_text "$file" "$text" 644 "set the GitHub widget to ${user:-disabled}" || true ;;
+        file) [[ $(cat -- "$file"; echo x) == "${text}x" ]] || plan_replace_text "$file" "$text" "set the GitHub widget to ${user:-disabled}" || true ;;
+        *) skip "$(tilde "$file") is a symlink or not a file: the GitHub widget isn't set" ;;
+    esac
+}
+
+plan_venvs() {
+    ((EXTRAS)) || return 0
+    local entry dir pkgs
+    for entry in "${VENVS[@]}"; do
+        dir=${entry%%:*}
+        pkgs=${entry#*:}
+        if [[ -e $dir || -L $dir ]]; then
+            skip "$(tilde "$dir") exists, so it's left alone; to update it yourself: $dir/bin/pip install --upgrade $pkgs"
+            continue
+        fi
+        can_write "$dir" "create it yourself: python3 -m venv $dir && $dir/bin/pip install $pkgs" || continue
+        plan_run venv "$dir" "create the Python venv $(tilde "$dir") with $pkgs"
+        PK[$dir]=dir
+    done
+}
+
+# ── Showing it ───────────────────────────────────────────────────────────────
+
+show_plan() {
+    local rec type path a b desc i=0
+    printf '\nThe plan:\n'
+    if ((${#ACT[@]} == 0)); then
+        printf '  nothing to change\n'
+    fi
+    for rec in "${ACT[@]}"; do
+        IFS=$US read -r type path a b desc <<<"$rec"
+        i=$((i + 1))
+        printf '  %3d. %s\n' "$i" "$desc"
+    done
+    if ((${#SKIPS[@]})); then
+        printf '\nLeft for you:\n'
+        printf '  -  %s\n' "${SKIPS[@]}"
+    fi
+    if ((${#NOTES[@]})); then
+        printf '\nNotes:\n'
+        printf '  -  %s\n' "${NOTES[@]}"
+    fi
+    if ((${#ACT[@]})); then
+        printf '\nEach step is written to a journal before it is made, with a copy of what it\n'
+        printf 'changes, in a new folder in %s; --restore undoes them.\n' "$(tilde "$BACKUPS")"
+    fi
+    if ((${#BLOCKS[@]})); then
+        printf '\nCan'"'"'t go ahead:\n'
+        printf '  -  %s\n' "${BLOCKS[@]}"
+    fi
+    printf '\n'
+}
+
+# ── Making it ────────────────────────────────────────────────────────────────
+
+RUN=
+RUN_ID=
+JOURNAL=
+
+# Test seams: NIRVANA_TEST_INTERRUPT=ID:PHASE kills this run at that point,
+# as a power cut would; NIRVANA_TEST_FAIL=WHAT:ID makes that operation fail.
+seam() { [[ ${NIRVANA_TEST_INTERRUPT-} == "$1:$2" ]] && kill -KILL $$; return 0; }
+# NIRVANA_TEST_PAUSE=ID:PHASE stops the run there (SIGSTOP) until it's continued.
+pause() { [[ ${NIRVANA_TEST_PAUSE-} == "$1:$2" ]] && kill -STOP $$; return 0; }
+test_fail() { [[ ${NIRVANA_TEST_FAIL-} == "$1:$2" ]]; }
+
+start_run() {
+    [[ -n $RUN ]] && return 0
+    local name
+    name=$(date -u +%Y%m%dT%H%M%SZ)
+    RUN=$(mktemp -d -- "$BACKUPS/$name-XXXXXX" 2>/dev/null) && ! test_fail backupdir 0 ||
+        { RUN=; die "couldn't create a backup folder in $(tilde "$BACKUPS"); nothing was changed"; }
+    chmod 700 -- "$RUN"
+    RUN_ID=${RUN##*/}
+    JOURNAL=$RUN/journal.tsv
+    mkdir -m 700 -- "$RUN/files" "$RUN/moved" "$RUN/new" || die "couldn't set up $(tilde "$RUN"); nothing was changed"
+    {
+        printf '#nirvana-shell-journal\t1\n'
+        printf '#created\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        printf '#installer\t%s\t%s\n' "$(rev)" "$(sha "$SRC_DIR/install.sh")"
+        printf '#source\t%s\n' "$SRC_DIR"
+        printf '#home\t%s\n' "$HOME"
+        printf '#options\t%s\n' "$(printf '%q ' "${ORIG_ARGS[@]}" | tr '\t\n' '  ')"
+    } >"$JOURNAL" || die "couldn't write the journal in $(tilde "$RUN"); nothing was changed"
+    sync_file "$JOURNAL"
+    cat >"$RUN/RESTORE.txt" <<EOF
+This folder holds what Nirvana Shell's installer changed in one run, and the
+copies it made first. To see what undoing it would do, then to undo it:
+
+    $SRC_DIR/install.sh --restore $RUN --dry-run
+    $SRC_DIR/install.sh --restore $RUN
+
+Restoring puts back the files this run changed, moves back what it moved
+aside, and removes what it created, as long as you haven't changed them
+since: it stops before changing anything if you have, and says which. It
+doesn't uninstall packages, and doesn't undo git updates (git log and
+git reflog in the checkout show those).
+EOF
+}
+
+jrnl() {
+    local IFS=$'\t'
+    printf '%s\n' "$*" >>"$JOURNAL" && ! test_fail journal "${2-}" ||
+        die "couldn't write the journal in $(tilde "$RUN"); stopped"
+    sync_file "$JOURNAL"
+}
+
+# new_temp PATH ID [-d]: a new temporary file (or folder) next to PATH, for
+# new content to be written to, then renamed over it. mktemp creates it
+# exclusively (never opening anything already there), and it's journaled as
+# this run's, with its state, before anything is written to it; once filled,
+# it's journaled again with that state. Restore removes only those. In $TMP.
+new_temp() {
+    TMP=$(mktemp ${3-} -- "${1%/*}/.${1##*/}.nirvana-XXXXXXXX") ||
+        die "couldn't create a temporary file next to $(tilde "$1"); stopped"
+    jrnl temp "$2" "$TMP" "$(state_of "$TMP")"
+}
+
+# Content for a new or changed file. A changed file's original comes first:
+# its state, a copy of it in the run's folder, the copy checked against it,
+# and the original checked again; what's written is made from that copy. The
+# step is journaled, the new content written to a new temporary file, and the
+# original checked once more right before that's renamed over it.
+content_step() {
+    local id=$1 type=$2 path=$3 a=$4 b=$5 new mode before=missing after backup=- tmp
+    new=$RUN/new/$id
+    safe_here "$path"
+    case $type in
+        copy | text | fetch)
+            [[ -e $path || -L $path ]] && die "$(tilde "$path") appeared while installing; stopped before changing it" ;;
+        *)
+            [[ -f $path && ! -L $path ]] || die "$(tilde "$path") changed while installing; stopped before changing it"
+            before=$(state_of "$path")
+            pause "$id" read
+            backup=files/$id
+            cp -p -- "$path" "$RUN/$backup" && ! test_fail backup "$id" ||
+                die "couldn't back up $(tilde "$path"); stopped before changing it"
+            [[ $(state_of "$RUN/$backup") == "$before" ]] ||
+                die "the backup of $(tilde "$path") doesn't match it (it changed just then?); stopped before changing it"
+            [[ $(state_of "$path") == "$before" ]] ||
+                die "$(tilde "$path") changed while it was backed up; stopped before changing it"
+            sync_file "$RUN/$backup"
+            mode=${before#file:}
+            mode=${mode%%:*} ;;
+    esac
+    case $type in
+        copy) cp -- "$a" "$new" && mode=$b ;;
+        replace) cp -- "$a" "$new" ;;
+        text) printf '%s' "${TEXTS[a]}" >"$new" && mode=$b ;;
+        replace_text) printf '%s' "${TEXTS[a]}" >"$new" ;;
+        append) { cat -- "$RUN/$backup" && printf '%s' "${TEXTS[a]}"; } >"$new" ;;
+        fetch)
+            if ! curl -fsSL --proto '=https' -o "$new" -- "$a"; then
+                rm -f -- "$new"
+                warn "couldn't fetch $(tilde "$path"); the desktop themes that use it fall back to other type"
+                return 0
+            fi
+            mode=$b ;;
+    esac || die "couldn't prepare $(tilde "$path"); stopped before changing it"
+    chmod "$mode" -- "$new"
+    after=$(state_of "$new")
+    pause "$id" prepared
+    jrnl intent "$id" "$type" "$path" "$before" "$after" "$backup"
+    seam "$id" intent
+    new_temp "$path" "$id"
+    tmp=$TMP
+    { [[ -f $tmp && ! -L $tmp ]] && cat -- "$new" >"$tmp" && chmod "$mode" -- "$tmp" && [[ $(state_of "$tmp") == "$after" ]]; } ||
+        { rm -f -- "$tmp"; die "couldn't write $(tilde "$path"); stopped (it's unchanged)"; }
+    jrnl temp "$id" "$tmp" "$after"
+    seam "$id" temp
+    # Right before the rename: its folders, and that it's as it was.
+    [[ -z $(parents_bad "$path") ]] || { rm -f -- "$tmp"; safe_here "$path"; }
+    case $type in
+        copy | text | fetch)
+            [[ -e $path || -L $path ]] && { rm -f -- "$tmp"; die "$(tilde "$path") appeared while installing; stopped"; }
+            # No-clobber: never over something that appeared just now.
+            mv -Tn -- "$tmp" "$path" 2>/dev/null
+            [[ ! -e $tmp && ! -L $tmp ]] || { rm -f -- "$tmp"; die "$(tilde "$path") appeared while installing; stopped"; } ;;
+        *)
+            [[ $(state_of "$path") == "$before" ]] || { rm -f -- "$tmp"; die "$(tilde "$path") changed while installing; stopped (it's unchanged)"; }
+            mv -T -- "$tmp" "$path" || { rm -f -- "$tmp"; die "couldn't put $(tilde "$path") in place; stopped"; } ;;
+    esac
+    seam "$id" placed
+    [[ $(state_of "$path") == "$after" ]] || die "$(tilde "$path") isn't as written; stopped"
+    jrnl done "$id" ok
+}
+
+# The pending-update check before installing packages. pacman installs from
+# your local package databases, so they and your installed packages must both
+# match the mirrors: checkupdates (with a fresh copy of the databases) must
+# find nothing to upgrade, and pacman must pick the same packages and versions
+# from your databases as from the fresh ones. Anything else stops it, before
+# changing anything.
+package_check() {
+    local db out err rc=0 mine fresh upgrade="upgrade your system fully with your distribution's updater (on plain Arch, a full pacman upgrade), then run this again"
+    command -v checkupdates >/dev/null ||
+        die "can't check for pending updates: checkupdates (pacman-contrib) isn't installed; $upgrade, after adding pacman-contrib. Nothing was changed"
+    db=$(mktemp -d) || die "no temporary folder"
+    out=$db.out err=$db.err
+    CHECKUPDATES_DB=$db checkupdates >"$out" 2>"$err" || rc=$?
+    # As in Patch B's checks: "no updates" is exit 2 with nothing said at all;
+    # updates are exit 0 with records and no errors; anything else is a
+    # failed check.
+    local said=
+    if ((rc == 2)) && [[ -s $out || -s $err ]]; then rc=1 said=", an answer of no updates with output"; fi
+    if ((rc == 0)) && [[ ! -s $out || -s $err ]]; then rc=1 said=", an answer of updates without a clean list"; fi
+    case $rc in
+        2) ;;
+        0)
+            warn "these packages have updates pending:"
+            head -n 10 -- "$out" | sed 's/^/     /' >&2
+            rm -rf -- "$db" "$out" "$err"
+            die "installing packages now would make a partial upgrade; $upgrade. Nothing was changed" ;;
+        *)
+            warn "$(head -c 300 -- "$err")"
+            rm -rf -- "$db" "$out" "$err"
+            die "couldn't check for pending updates (checkupdates exit $rc$said), so packages aren't installed: check your network and mirrors, $upgrade. Nothing was changed" ;;
+    esac
+    if ! compgen -G "$db/sync/*.db" >/dev/null; then
+        rm -rf -- "$db" "$out" "$err"
+        die "the pending-update check gave no package databases to compare with; nothing was changed"
+    fi
+    mine=$(pacman -Sp --print-format '%r/%n %v' -- "${MISSING_PKGS[@]}" 2>/dev/null | LC_ALL=C sort) &&
+        fresh=$(pacman --dbpath "$db" -Sp --print-format '%r/%n %v' -- "${MISSING_PKGS[@]}" 2>/dev/null | LC_ALL=C sort) ||
+        { rm -rf -- "$db" "$out" "$err"; die "pacman couldn't resolve the packages to install; nothing was changed"; }
+    rm -rf -- "$db" "$out" "$err"
+    if [[ -z $mine || $mine != "$fresh" ]]; then
+        warn "your local package databases are out of date: pacman would install other versions than the mirrors have"
+        die "$upgrade. Nothing was changed"
+    fi
+}
+
+run_step() {
+    local id=$1 what=$2 arg=$3 before after backup=- rc=0
+    case $what in
+        packages)
+            local pkgs=("${MISSING_PKGS[@]}")
+            jrnl intent "$id" run - packages - -
+            info "Installing packages (pacman asks before it changes anything)"
+            sudo pacman -S --needed "${pkgs[@]}" || rc=$?
+            jrnl done "$id" "$( ((rc)) && echo "failed:$rc" || echo ok)"
+            ((rc == 0)) || die "pacman didn't install the packages (exit $rc); nothing else was changed" ;;
+        fccache)
+            jrnl intent "$id" run - fccache - -
+            fc-cache -f -- "$arg" >/dev/null 2>&1 || warn "fc-cache failed; new fonts show up after your next login"
+            jrnl done "$id" ok ;;
+        ipc)
+            safe_here "$arg"
+            [[ -L $arg || ( -e $arg && ! -f $arg ) ]] && die "$(tilde "$arg") changed while installing; stopped"
+            before=$(state_of "$arg")
+            if [[ $before != missing ]]; then
+                backup=files/$id
+                cp -p -- "$arg" "$RUN/$backup" && [[ $(state_of "$RUN/$backup") == "$before" ]] ||
+                    die "couldn't back up $(tilde "$arg"); stopped before changing it"
+            fi
+            jrnl intent "$id" generate "$arg" "$before" '?' "$backup"
+            info "Collecting IPC commands for the notes drawer"
+            # The generator writes next to itself: run the installed copy's,
+            # so it writes the file journaled above.
+            python3 "${arg%/*}/scripts/gen-ipc-commands.py" || rc=$?
+            after=$(state_of "$arg")
+            jrnl done "$id" "$( ((rc)) && echo "failed:$rc" || echo ok)" "$after"
+            ((rc == 0)) || warn "couldn't generate the IPC list; run $SRC_DIR/scripts/gen-ipc-commands.py later" ;;
+        venv)
+            local entry pkgs=
+            for entry in "${VENVS[@]}"; do [[ ${entry%%:*} == "$arg" ]] && pkgs=${entry#*:}; done
+            safe_here "$arg"
+            [[ -e $arg || -L $arg ]] && die "$(tilde "$arg") appeared while installing; stopped"
+            jrnl intent "$id" venv "$arg" missing '?' -
+            info "Setting up venv $(tilde "$arg") ($pkgs)"
+            # shellcheck disable=SC2086
+            { python3 -m venv -- "$arg" && "$arg/bin/pip" install --quiet $pkgs; } || rc=$?
+            after=$(state_of "$arg")
+            jrnl done "$id" "$( ((rc)) && echo "failed:$rc" || echo ok)" "$after"
+            ((rc == 0)) || die "couldn't set up the venv $(tilde "$arg"); stopped" ;;
+    esac
+}
+
+do_step() {
+    local id=$1 rec=$2 type path a b desc after tmp
+    IFS=$US read -r type path a b desc <<<"$rec"
+    info "$desc"
+    # The plan was made before you agreed: its folders are checked again now.
+    [[ $path == - ]] || safe_here "$path"
+    case $type in
+        dir)
+            [[ -e $path || -L $path ]] && die "$(tilde "$path") appeared while installing; stopped"
+            jrnl intent "$id" dir "$path" missing dir -
+            seam "$id" intent
+            mkdir -- "$path" || die "couldn't create $(tilde "$path"); stopped"
+            jrnl done "$id" ok ;;
+        link)
+            [[ -e $path || -L $path ]] && die "$(tilde "$path") appeared while installing; stopped"
+            after="link:$(printf '%s' "$a" | hex)"
+            jrnl intent "$id" link "$path" missing "$after" -
+            seam "$id" intent
+            ln -sT -- "$a" "$path" || die "couldn't create $(tilde "$path"); stopped"
+            [[ $(state_of "$path") == "$after" ]] || die "$(tilde "$path") isn't as made; stopped"
+            jrnl done "$id" ok ;;
+        move)
+            local before
+            [[ -e $path || -L $path ]] || die "$(tilde "$path") went away while installing; stopped"
+            [[ $(stat -c %d -- "${path%/*}") == $(stat -c %d -- "$RUN") ]] ||
+                die "$(tilde "$path") is on another filesystem than $(tilde "$BACKUPS"), so it can't be moved aside in one step; move it aside yourself, then run this again"
+            before=$(state_of "$path")
+            jrnl intent "$id" move "$path" "$before" missing "moved/$id"
+            seam "$id" intent
+            safe_here "$path"
+            [[ $(state_of "$path") == "$before" ]] || die "$(tilde "$path") changed while installing; stopped"
+            mv -T -- "$path" "$RUN/moved/$id" || die "couldn't move $(tilde "$path") aside; stopped"
+            seam "$id" placed
+            [[ ! -e $path && ! -L $path && $(state_of "$RUN/moved/$id") == "$before" ]] ||
+                die "moving $(tilde "$path") aside didn't go as it should; stopped"
+            jrnl done "$id" ok ;;
+        tree)
+            [[ -e $path || -L $path ]] && die "$(tilde "$path") appeared while installing; stopped"
+            after=$(state_of "$a")
+            jrnl intent "$id" tree "$path" missing "$after" -
+            seam "$id" intent
+            new_temp "$path" "$id" -d
+            tmp=$TMP
+            { [[ -d $tmp && ! -L $tmp ]] && cp -a -- "$a/." "$tmp/" && chmod "$(stat -c %a -- "$a")" -- "$tmp" &&
+                [[ $(state_of "$tmp") == "$after" ]]; } ||
+                { rm -rf -- "$tmp"; die "couldn't copy $(tilde "$a"); stopped"; }
+            jrnl temp "$id" "$tmp" "$after"
+            [[ -e $path || -L $path ]] && { rm -rf -- "$tmp"; die "$(tilde "$path") appeared while installing; stopped"; }
+            safe_here "$path"
+            mv -Tn -- "$tmp" "$path" 2>/dev/null
+            [[ ! -e $tmp ]] || { rm -rf -- "$tmp"; die "$(tilde "$path") appeared while installing; stopped"; }
+            seam "$id" placed
+            jrnl done "$id" ok ;;
+        remove)
+            local before backup=files/$id
+            [[ -f $path && ! -L $path ]] || die "$(tilde "$path") changed while installing; stopped"
+            before=$(state_of "$path")
+            cp -p -- "$path" "$RUN/$backup" && [[ $(state_of "$RUN/$backup") == "$before" ]] ||
+                die "couldn't back up $(tilde "$path"); stopped before changing it"
+            jrnl intent "$id" remove "$path" "$before" missing "$backup"
+            seam "$id" intent
+            rm -f -- "$path" || die "couldn't remove $(tilde "$path"); stopped"
+            jrnl done "$id" ok ;;
+        run) run_step "$id" "$a" "$b" ;;
+        *) content_step "$id" "$type" "$path" "$a" "$b" ;;
+    esac
+}
+
+on_exit() {
+    local rc=$?
+    if [[ -n $RUN && -f $JOURNAL ]] && ! grep -qx complete "$JOURNAL"; then
+        warn "Stopped part-way. What was done is in $(tilde "$RUN"); to undo it:"
+        warn "  $SRC_DIR/install.sh --restore $RUN"
+    fi
+    return "$rc"
+}
+trap on_exit EXIT
+
+# Make the plan: the packages first (after their check), then the rest.
+execute_plan() {
+    local i rec
+    ((${#ACT[@]})) || { info "Nothing to change"; return 0; }
+    for i in "${!ACT[@]}"; do
+        rec=${ACT[i]}
+        if [[ $rec == run"$US"*"$US"packages"$US"* ]]; then package_check; fi
+        start_run
+        do_step $((i + 1)) "$rec"
+    done
+    jrnl complete
+    info "Done. This run's backup and journal: $(tilde "$RUN")"
+    info "To undo it: $SRC_DIR/install.sh --restore $RUN"
+}
+
+post_checks() {
+    if ((CHECK_HYPR)) && command -v Hyprland >/dev/null; then
+        Hyprland --verify-config -c "$CONFIG_HOME/hypr/hyprland.lua" 2>&1 | grep -q '^config ok' ||
+            warn "Hyprland reports errors; check with: Hyprland --verify-config -c $CONFIG_HOME/hypr/hyprland.lua"
+    fi
+    if ((CHECK_NIRI)) && command -v niri >/dev/null; then
+        niri validate -c "$CONFIG_HOME/niri/config.kdl" >/dev/null 2>&1 || warn "niri reports errors; check with: niri validate"
+    fi
+    check_scale
+}
+
+check_scale() {
+    command -v jq >/dev/null || return 0
+    local scaled
+    if [[ -n ${NIRI_SOCKET-} ]]; then
+        scaled=$(niri msg -j outputs 2>/dev/null | jq -r '.[] | select(.logical and .logical.scale != 1) | "\(.name) (\(.logical.scale)x)"') || return 0
+        [[ -z $scaled ]] && return 0
+        warn "monitor scale is not 1 on: $scaled"
+        warn "panels are sized for scale 1 and will look larger; set \`scale 1\` in that output's section"
+        warn "of $CONFIG_HOME/niri/config.kdl"
+        return 0
+    fi
+    command -v hyprctl >/dev/null || return 0
+    scaled=$(hyprctl monitors -j 2>/dev/null | jq -r '.[] | select(.scale != 1) | "\(.name) (\(.scale)x)"' 2>/dev/null) || return 0
+    [[ -z $scaled ]] && return 0
+    warn "monitor scale is not 1 on: $scaled"
+    warn "panels are sized for scale 1 and will look larger; set it in your Hyprland monitor rule, e.g."
+    warn "  monitor = , preferred, auto, 1"
+}
+
+# ── Restoring ────────────────────────────────────────────────────────────────
+
+restore_main() {
+    local dir j line n=0 header=0 id last=0
+    local -a ids=()
+    declare -A I_TYPE=() I_PATH=() I_BEFORE=() I_AFTER=() I_BACKUP=() I_DONE=()
+    [[ -d $BACKUPS && ! -L $BACKUPS ]] || die "there are no backups in $(tilde "$BACKUPS")"
+    dir=$(realpath -e -- "$RESTORE_DIR" 2>/dev/null) || die "no such backup folder: $RESTORE_DIR"
+    [[ $dir == "$(realpath -e -- "$BACKUPS")"/* && ${dir#"$(realpath -e -- "$BACKUPS")"/} != */* ]] ||
+        die "$RESTORE_DIR isn't one of the installer's backup folders (they're in $(tilde "$BACKUPS"))"
+    [[ ! -L ${RESTORE_DIR%/} ]] || die "$RESTORE_DIR is a symlink; give the backup folder itself"
+    [[ $(stat -c %u -- "$dir") == "$EUID" && $(stat -c %a -- "$dir") == 700 ]] ||
+        die "$(tilde "$dir") isn't private to you; not restoring from it"
+    j=$dir/journal.tsv
+    [[ -f $j && ! -L $j ]] || die "$(tilde "$dir") has no journal; not restoring from it"
+    RUN_ID=${dir##*/}
+
+    # take_temp LINE WHY temp ID PATH STATE [restore-]: a temporary file the
+    # run (or an earlier restore) made for step ID, next to that step's path
+    # and named for it, in the state given: one restore may remove.
+    declare -A TEMP_OK=()
+    take_temp() {
+        local ln=$1 why=$2 tid=$4 tp=$5 ts=$6 kind=${7-} want
+        (($# == 6 || $# == 7)) || die "$why $ln"
+        [[ -n ${I_TYPE[$tid]-} && ${I_PATH[$tid]} != - ]] || die "$why $ln (a temporary file of no step)"
+        want="${I_PATH[$tid]%/*}/.${I_PATH[$tid]##*/}.nirvana-$kind"
+        normal_path "$tp" && [[ $tp == "$want"* && ${tp#"$want"} =~ ^[A-Za-z0-9]{8}$ ]] || die "$why $ln (a temporary file's name)"
+        [[ $ts =~ $DESC ]] || die "$why $ln (states)"
+        TEMP_OK[$tp]+=" $ts"
+    }
+    local bad="the journal $(tilde "$j") is damaged at line"
+    local DESC='^(missing|other|dir|file:[0-7]{3,4}:[0-9a-f]{64}|link:([0-9a-f]{2})*|dir:[0-7]{3,4}:[0-9a-f]{64})$'
+    local -a f
+    while IFS= read -r line || [[ -n $line ]]; do
+        n=$((n + 1))
+        IFS=$'\t' read -r -a f <<<"$line"
+        if ((n == 1)); then
+            [[ $line == $'#nirvana-shell-journal\t1' ]] || die "$(tilde "$j") isn't a journal this installer can read"
+            continue
+        fi
+        case ${f[0]-} in
+            '#home') [[ ${f[1]-} == "$HOME" && ${#f[@]} == 2 ]] || die "$bad $n: it's for another home folder" ;;
+            '#source') normal_path "${f[1]-}" && [[ ${f[1]} == "$HOME"/* && ${#f[@]} == 2 ]] || die "$bad $n (a checkout outside your home)" ;;
+            '#created' | '#installer' | '#options') ;;
+            intent)
+                ((${#f[@]} == 7)) || die "$bad $n"
+                id=${f[1]}
+                [[ $id =~ ^[1-9][0-9]*$ ]] && ((id > last)) || die "$bad $n (step numbers)"
+                last=$id
+                case ${f[2]} in dir | link | copy | text | fetch | append | replace | replace_text | move | tree | remove | run | generate | venv) ;; *) die "$bad $n (step kind)" ;; esac
+                if [[ ${f[2]} == run ]]; then
+                    [[ ${f[3]} == - ]] || die "$bad $n"
+                else
+                    normal_path "${f[3]}" && [[ ${f[3]} == "$HOME"/* ]] || die "$bad $n (a path outside your home: ${f[3]})"
+                    [[ ${f[4]} =~ $DESC && ( ${f[5]} =~ $DESC || ${f[5]} == '?' ) ]] || die "$bad $n (states)"
+                fi
+                [[ ${f[6]} == - || ${f[6]} == "files/$id" || ${f[6]} == "moved/$id" ]] || die "$bad $n (backup)"
+                ids+=("$id")
+                I_TYPE[$id]=${f[2]} I_PATH[$id]=${f[3]} I_BEFORE[$id]=${f[4]} I_AFTER[$id]=${f[5]} I_BACKUP[$id]=${f[6]} ;;
+            done)
+                ((${#f[@]} == 3 || ${#f[@]} == 4)) || die "$bad $n"
+                id=${f[1]}
+                [[ -n ${I_TYPE[$id]-} && -z ${I_DONE[$id]-} ]] || die "$bad $n (a step finished twice, or never started)"
+                [[ ${f[2]} == ok || ${f[2]} =~ ^failed:[0-9]+$ ]] || die "$bad $n"
+                I_DONE[$id]=${f[2]}
+                if ((${#f[@]} == 4)); then
+                    [[ ${f[3]} =~ $DESC ]] || die "$bad $n (states)"
+                    I_AFTER[$id]=${f[3]}
+                fi ;;
+            temp) take_temp "$n" "$bad" "${f[@]}" ;;
+            complete) ((${#f[@]} == 1)) || die "$bad $n" ;;
+            *) die "$bad $n" ;;
+        esac
+    done <"$j"
+    ((n > 0)) || die "$(tilde "$j") is empty"
+    # The restore's own temporary files, from an earlier restore of this run
+    # (none, if that was stopped before it recorded any).
+    local rj=$dir/restore.tsv
+    if [[ -e $rj || -L $rj ]]; then
+        [[ -f $rj && ! -L $rj ]] || die "$(tilde "$rj") isn't a plain file; not restoring from $(tilde "$dir")"
+        local rn=0
+        while IFS= read -r line || [[ -n $line ]]; do
+            rn=$((rn + 1))
+            IFS=$'\t' read -r -a f <<<"$line"
+            [[ ${f[0]-} == temp ]] || die "$(tilde "$rj") is damaged at line $rn"
+            take_temp "$rn" "$(tilde "$rj") is damaged at line" "${f[@]}" restore-
+        done <"$rj"
+    fi
+
+    # The backups must be as they were when made.
+    local b
+    for id in "${ids[@]}"; do
+        b=${I_BACKUP[$id]}
+        [[ $b == - ]] && continue
+        if [[ -e $dir/$b || -L $dir/$b ]]; then
+            [[ $(state_of "$dir/$b") == "${I_BEFORE[$id]}" ]] ||
+                die "the backup $(tilde "$dir/$b") has changed since it was made; not restoring from $(tilde "$dir")"
+        elif [[ $b == files/* ]]; then
+            die "the backup $(tilde "$dir/$b") is missing; not restoring from $(tilde "$dir")"
+        fi
+    done
+
+    # Each path's state before the run first touched it: what a whole restore
+    # puts back. A step whose path is back to it is undone already.
+    declare -A FIRST=()
+    for id in "${ids[@]}"; do
+        [[ ${I_TYPE[$id]} == run || -n ${FIRST[${I_PATH[$id]}]-} ]] || FIRST[${I_PATH[$id]}]=$id
+    done
+    undone() { local fid=${FIRST[$path]}; [[ $fid != "$id" && $cur == "${I_BEFORE[$fid]}" ]]; }
+
+    # What to do, newest step first; or why not. Each step is WHAT, the
+    # step's number, the path and the state it must be in when it's done.
+    # Nothing is changed until all of them are known, and then each is
+    # checked again (its folders, its state, its backup) right before it's made.
+    local -a steps=() conflicts=() notes=()
+    declare -A GONE=() LEFT=() PUT=()
+    local k type path before after cur why t
+    # Temporary files left by a stopped run (or restore): only those the
+    # journal names, and only as it says they were; anything else is a
+    # conflict, left alone.
+    for t in "${!TEMP_OK[@]}"; do
+        [[ -e $t || -L $t ]] || continue
+        why=$(parents_bad "$t")
+        if [[ -n $why ]]; then conflicts+=("$why, so the unfinished $(tilde "$t") can't be removed safely"); continue; fi
+        if [[ -L $t ]]; then conflicts+=("$(tilde "$t"), an unfinished file of this run's, is a symlink now: left alone"); continue; fi
+        cur=$(state_of "$t")
+        if [[ " ${TEMP_OK[$t]} " == *" $cur "* ]]; then
+            steps+=("leftover$US-$US$t$US$cur")
+            LEFT[$t]=1
+        else
+            conflicts+=("$(tilde "$t"), an unfinished file of this run's, has changed since: left alone")
+        fi
+    done
+    for ((k = ${#ids[@]} - 1; k >= 0; k--)); do
+        id=${ids[k]}
+        type=${I_TYPE[$id]} path=${I_PATH[$id]} before=${I_BEFORE[$id]} after=${I_AFTER[$id]} b=${I_BACKUP[$id]}
+        if [[ $type == run ]]; then
+            notes+=("step $id ran a command (${I_BEFORE[$id]}): not undone")
+            continue
+        fi
+        why=$(parents_bad "$path")
+        if [[ -n $why ]]; then
+            conflicts+=("$why, so $(tilde "$path") can't be restored safely")
+            continue
+        fi
+        cur=$(state_of "$path")
+        [[ -n ${GONE[$path]-} ]] && cur=missing
+        # A folder this run copied, then made files in: as it is without the
+        # files the restore removes first (worked out by reading only).
+        # A folder this run copied, then changed things in: as it will be once
+        # the restore has removed what the run made in it, and put back what
+        # it changed (worked out by reading only).
+        if [[ $type == tree && $cur == dir:* && $cur != "$after" ]]; then
+            local g
+            TREE_SKIP=()
+            TREE_AS=()
+            for g in "${!GONE[@]}" "${!LEFT[@]}"; do [[ $g == "$path"/* ]] && TREE_SKIP+=("${g#"$path"/}"); done
+            for g in "${!PUT[@]}"; do [[ $g == "$path"/* ]] && TREE_AS[${g#"$path"/}]=${PUT[$g]}; done
+            cur=$(state_of "$path")
+            TREE_SKIP=()
+            TREE_AS=()
+        fi
+        case $type in
+            dir)
+                if [[ $cur == missing ]]; then :
+                elif [[ $cur == dir:* ]]; then
+                    local e left=0
+                    while IFS= read -r -d '' e; do
+                        [[ -n ${GONE[$e]-} || -n ${LEFT[$e]-} ]] || left=1
+                    done < <(find "$path" -mindepth 1 -maxdepth 1 -print0)
+                    if ((left)); then notes+=("$(tilde "$path") has files of yours now: kept")
+                    else steps+=("rmdir$US$id$US$path${US}dir"); GONE[$path]=1; fi
+                else conflicts+=("$(tilde "$path") was a folder this run created; it's something else now"); fi ;;
+            link | copy | text | fetch | tree | venv | generate)
+                if undone; then :
+                elif [[ $type == generate && $before != missing ]]; then
+                    if [[ $cur == "$before" ]]; then :
+                    elif [[ $after != '?' && $cur == "$after" ]]; then steps+=("putback$US$id$US$path$US$after"); PUT[$path]=$before
+                    else conflicts+=("$(tilde "$path") has changed since this run wrote it"); fi
+                elif [[ $cur == missing ]]; then :
+                elif [[ $after != '?' && $cur == "$after" ]]; then steps+=("remove$US$id$US$path$US$after"); GONE[$path]=1
+                else conflicts+=("$(tilde "$path") has changed since this run created it"); fi ;;
+            append | replace | replace_text)
+                if [[ $cur == "$before" ]] || undone; then :
+                elif [[ $cur == "$after" ]]; then steps+=("putback$US$id$US$path$US$after"); PUT[$path]=$before
+                else conflicts+=("$(tilde "$path") has changed since this run changed it"); fi ;;
+            remove)
+                if [[ $cur == "$before" ]] || undone; then :
+                elif [[ $cur == missing ]]; then steps+=("putback$US$id$US$path${US}missing")
+                else conflicts+=("$(tilde "$path") is there again, and isn't what this run removed"); fi ;;
+            move)
+                if [[ -e $dir/$b || -L $dir/$b ]]; then
+                    if [[ $cur == missing ]]; then steps+=("moveback$US$id$US$path${US}missing")
+                    else conflicts+=("$(tilde "$path") is in the way of putting back what this run moved aside"); fi
+                elif [[ $cur == "$before" ]]; then :
+                else conflicts+=("what this run moved aside from $(tilde "$path") is no longer in the backup"); fi ;;
+        esac
+    done
+
+    printf '\nRestoring %s:\n' "$(tilde "$dir")"
+    local s what want
+    for s in "${steps[@]}"; do
+        IFS=$US read -r what id path want <<<"$s"
+        case $what in
+            leftover) printf '  remove the unfinished %s\n' "$(tilde "$path")" ;;
+            rmdir) printf '  remove the folder %s\n' "$(tilde "$path")" ;;
+            remove) printf '  remove %s\n' "$(tilde "$path")" ;;
+            putback) printf '  put back %s\n' "$(tilde "$path")" ;;
+            moveback) printf '  move %s back\n' "$(tilde "$path")" ;;
+        esac
+    done
+    ((${#steps[@]})) || printf '  nothing to undo\n'
+    ((${#notes[@]})) && printf '  -  %s\n' "${notes[@]}"
+    printf '\nThis puts files back only: packages stay installed, and git changes stay.\n'
+    if ((${#conflicts[@]})); then
+        printf '\nNot restoring, so as not to undo changes made since:\n'
+        printf '  -  %s\n' "${conflicts[@]}"
+        printf 'Sort these out yourself (the backups are in %s), then run --restore again.\n' "$(tilde "$dir")"
+        exit 1
+    fi
+    ((DRY)) && { printf '\n(dry run: nothing was changed)\n'; exit 0; }
+    if ((${#steps[@]} == 0)); then
+        # Nothing to undo (a run stopped before its first change, say): it's
+        # resolved, so the next install can go ahead.
+        [[ -e $dir/restored ]] || date -u +%Y-%m-%dT%H:%M:%SZ >"$dir/restored" || die "couldn't mark $(tilde "$dir") restored"
+        info "Nothing to undo: $(tilde "$dir") is marked restored."
+        exit 0
+    fi
+    confirm "Restore?" || cancelled
+
+    local log=$dir/restore.log t again="run --restore again once it's sorted out"
+    for s in "${steps[@]}"; do
+        IFS=$US read -r what id path want <<<"$s"
+        # Right before each change: its folders, its state, and its backup.
+        why=$(parents_bad "$path")
+        [[ -z $why ]] || die "$why, so $(tilde "$path") isn't changed; stopped ($again)"
+        case $what in
+            rmdir) [[ -d $path && ! -L $path ]] ;;
+            *) [[ $(state_of "$path") == "$want" ]] ;;
+        esac || die "$(tilde "$path") changed while restoring, so it isn't changed; stopped ($again)"
+        case $what in
+            putback | moveback)
+                [[ $(state_of "$dir/${I_BACKUP[$id]}") == "${I_BEFORE[$id]}" ]] ||
+                    die "the backup of $(tilde "$path") changed while restoring; stopped ($again)" ;;
+        esac
+        printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$what" "$path" >>"$log"
+        case $what in
+            leftover | remove) rm -rf -- "$path" ;;
+            rmdir) rmdir -- "$path" ;;
+            putback)
+                # A new temporary file (created exclusively, and recorded in
+                # restore.tsv before it's written), filled from the backup.
+                local m=${I_BEFORE[$id]#file:} bk=$dir/${I_BACKUP[$id]}
+                m=${m%%:*}
+                t=$(mktemp -- "${path%/*}/.${path##*/}.nirvana-restore-XXXXXXXX") ||
+                    die "couldn't create a temporary file next to $(tilde "$path"); stopped ($again)"
+                printf 'temp\t%s\t%s\t%s\n' "$id" "$t" "$(state_of "$t")" >>"$rj" && sync_file "$rj" ||
+                    { rm -f -- "$t"; die "couldn't write $(tilde "$rj"); stopped ($again)"; }
+                { [[ -f $t && ! -L $t ]] && cat -- "$bk" >"$t" && chmod "$m" -- "$t" && touch -r "$bk" -- "$t" &&
+                    [[ $(state_of "$t") == "${I_BEFORE[$id]}" ]]; } ||
+                    { rm -f -- "$t"; die "couldn't put back $(tilde "$path"); stopped ($again)"; }
+                printf 'temp\t%s\t%s\t%s\n' "$id" "$t" "${I_BEFORE[$id]}" >>"$rj" && sync_file "$rj" ||
+                    { rm -f -- "$t"; die "couldn't write $(tilde "$rj"); stopped ($again)"; }
+                # The state once more, right before the rename.
+                [[ $(state_of "$path") == "$want" && -z $(parents_bad "$path") ]] ||
+                    { rm -f -- "$t"; die "$(tilde "$path") changed while restoring, so it isn't changed; stopped ($again)"; }
+                mv -T -- "$t" "$path" || { rm -f -- "$t"; die "couldn't put back $(tilde "$path"); stopped ($again)"; } ;;
+            moveback)
+                # Never over something that appeared: no-clobber, then checked.
+                mv -Tn -- "$dir/${I_BACKUP[$id]}" "$path" 2>/dev/null
+                [[ ! -e $dir/${I_BACKUP[$id]} && ! -L $dir/${I_BACKUP[$id]} ]] ||
+                    die "couldn't move $(tilde "$path") back (something is in the way); stopped ($again)" ;;
+        esac || die "couldn't $what $(tilde "$path"); stopped ($again)"
+    done
+    date -u +%Y-%m-%dT%H:%M:%SZ >"$dir/restored"
+    info "Restored. The backups stay in $(tilde "$dir") until you remove the folder."
+}
 
 # Which compositors to set up: the ones asked for, else the ones there are,
 # else Hyprland.
@@ -159,512 +1524,74 @@ case ${COMPOSITOR,,} in
     *) die "--compositor takes hyprland, niri or both" ;;
 esac
 
-install_packages() {
-    command -v pacman >/dev/null || die "pacman not found; this installer targets Arch Linux"
-
-    local pkgs=("${PACMAN_PKGS[@]}")
-    ((ON_HYPR)) && pkgs+=("${HYPR_PKGS[@]}")
-    ((ON_NIRI)) && pkgs+=("${NIRI_PKGS[@]}")
-    ((EXTRAS)) && pkgs+=("${EXTRA_PKGS[@]}")
-    # quickshell and quickshell-git conflict; keep whichever is already installed
-    command -v qs >/dev/null || pkgs+=(quickshell)
-
-    info "Installing repo packages"
-    sudo pacman -S --needed "${pkgs[@]}"
+# The plan for an install.
+plan_all() {
+    plan_packages
+    plan_fonts
+    plan_config
+    if [[ $MODE == copy ]]; then
+        plan_text "$TARGET/.installed-rev" "$(git -C "$SRC_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"$'\n' 644 \
+            "record the revision copied" || true
+    fi
+    plan_helpers
+    ((HYPR && ON_HYPR)) && plan_hypr
+    ((NIRI && ON_NIRI)) && plan_niri
+    plan_matugen
+    plan_ipc
+    plan_github
+    plan_venvs
 }
 
-install_theme_fonts() {
-    local dir="$HOME/.local/share/fonts/quickshell-themes"
-    local base=https://raw.githubusercontent.com/google/fonts/main
-    local f name url fetched=0
-    mkdir -p "$dir"
-    for f in "${THEME_FONTS[@]}"; do
-        name=${f##*/}
-        [[ -s $dir/$name ]] && continue
-        url=${f//\[/%5B}
-        url=${url//\]/%5D}
-        info "Fetching font $name"
-        if curl -fsSL -o "$dir/$name" "$base/$url"; then
-            fetched=1
-        else
-            rm -f "$dir/$name"
-            warn "couldn't fetch $name; the desktop themes that use it fall back to other type"
-        fi
-    done
-    name=MaterialSymbolsRounded.ttf
-    if ! fc-list -q 'Material Symbols Rounded' && [[ ! -s $dir/$name ]]; then
-        info "Fetching font Material Symbols Rounded"
-        if curl -fsSL -o "$dir/$name" "$SYMBOLS_FONT"; then
-            fetched=1
-        else
-            rm -f "$dir/$name"
-            warn "couldn't fetch Material Symbols Rounded; icons will show as boxes"
-        fi
+# Shown, agreed to, then made.
+go_ahead() {
+    show_plan
+    if ((${#BLOCKS[@]})); then die "nothing was changed"; fi
+    if ((DRY)); then printf '(dry run: nothing was changed)\n'; exit 0; fi
+    ((${#ACT[@]})) || { info "Nothing to change"; return 0; }
+    confirm "Make these changes?" || cancelled
+    if [[ -n $NEED_REPLACE ]] && ! ((ASSUME_YES)); then
+        # Asked on its own, even after the plan, since it moves your config aside.
+        local reply
+        read -rp "$NEED_REPLACE. Replace it (it's moved into the backup folder)? [y/N] " reply || reply=
+        [[ $reply =~ ^([Yy]|[Yy][Ee][Ss])$ ]] || cancelled
     fi
-    ((fetched)) && fc-cache -f "$dir" >/dev/null
-    return 0
+    execute_plan
 }
 
-install_config() {
-    if [[ $SRC_DIR == "$(realpath -m "$TARGET")" ]]; then
-        info "Config already lives at $TARGET"
-        return
-    fi
+# ── Main ─────────────────────────────────────────────────────────────────────
 
-    if [[ -e $TARGET || -L $TARGET ]]; then
-        local backup
-        backup="$TARGET.bak-$(date +%Y%m%d-%H%M%S)"
-        info "Backing up existing $TARGET -> $backup"
-        mv "$TARGET" "$backup"
-    fi
-
-    mkdir -p "$CONFIG_HOME"
-    if [[ $MODE == link ]]; then
-        info "Symlinking $SRC_DIR -> $TARGET"
-        ln -s "$SRC_DIR" "$TARGET"
-    else
-        info "Copying $SRC_DIR -> $TARGET"
-        cp -a "$SRC_DIR" "$TARGET"
-        # The revision copied, so --update can tell your edits from ours.
-        git -C "$SRC_DIR" rev-parse HEAD >"$TARGET/.installed-rev" 2>/dev/null || true
-    fi
-}
-
-install_helpers() {
-    info "Creating data directories"
-    mkdir -p "$HOME/Pictures/wallpapers" "$HOME/Pictures/avatars" \
-        "$HOME/Pictures/Screenshots" "$HOME/Videos/recordings" \
-        "$HOME/.cache/quickshell" "$HOME/.local/share/quickshell" "$BIN_DIR"
-
-    seed_state
-    seed_dotfiles
-
-    info "Linking setwall -> $BIN_DIR/setwall"
-    ln -sf "$TARGET/scripts/setwall" "$BIN_DIR/setwall"
-    [[ :$PATH: == *":$BIN_DIR:"* ]] || warn "$BIN_DIR is not on your PATH"
-
-    local mg_dir="$CONFIG_HOME/matugen"
-    mkdir -p "$mg_dir/templates"
-    if [[ ! -e $mg_dir/templates/quickshell.json.hbs ]]; then
-        info "Installing matugen template"
-        cp "$TARGET/scripts/matugen/quickshell.json.hbs" "$mg_dir/templates/"
-    fi
-    register_matugen_template quickshell \
-        "~/.config/matugen/templates/quickshell.json.hbs" "~/.config/quickshell/colors/Colors.json"
-}
-
-# The shell's runtime state (bar layout, desktop theme, widgets, colours, …)
-# isn't tracked: each install keeps its own, starting from defaults/.
-seed_state() {
-    local src rel
-    while IFS= read -r -d '' src; do
-        rel=${src#"$TARGET/defaults/"}
-        [[ -e $TARGET/$rel ]] && continue
-        info "Creating $rel from defaults/"
-        mkdir -p "$(dirname "$TARGET/$rel")"
-        cp "$src" "$TARGET/$rel"
-        # It's for your Spotify cookie: only yours to read
-        if [[ $rel == lyrics.json ]]; then chmod 600 "$TARGET/$rel"; fi
-    done < <(find "$TARGET/defaults" -type f -print0)
-}
-
-# Files outside quickshell/ that each install owns: hyprland.lua, niri's
-# config.kdl and the colour files matugen writes. Created from the repo's dotfiles-defaults/ when
-# missing, never touched again (git ignores them).
-seed_dotfiles() {
-    local base src rel
-    base=$(realpath -m "$SRC_DIR/../dotfiles-defaults")
-    [[ -d $base ]] || return 0
-    while IFS= read -r -d '' src; do
-        rel=${src#"$base/"}
-        [[ -e $CONFIG_HOME/$rel ]] && continue
-        if [[ $rel == hypr/* ]]; then
-            ((HYPR && ON_HYPR)) || continue
-            # Hyprland prefers hyprland.lua, so a new one would hide your hyprland.conf
-            [[ $rel == hypr/hyprland.lua && -e $CONFIG_HOME/hypr/hyprland.conf ]] && continue
-        fi
-        if [[ $rel == niri/* ]]; then
-            ((NIRI && ON_NIRI)) || continue
-        fi
-        info "Creating $CONFIG_HOME/$rel from dotfiles-defaults/"
-        mkdir -p "$(dirname "$CONFIG_HOME/$rel")"
-        cp "$src" "$CONFIG_HOME/$rel"
-    done < <(find "$base" -type f -print0)
-}
-
-register_matugen_template() {
-    local name=$1 input=$2 output=$3
-    local mg_conf="$CONFIG_HOME/matugen/config.toml"
-    # matugen 4 refuses a config without a [config] table ("missing field
-    # `config`"), even for --dry-run, which leaves the picker's cards grey
-    # and every wallpaper change uncoloured.
-    if ! grep -qs '^\[config\]' "$mg_conf"; then
-        info "Adding the [config] table matugen needs to $mg_conf"
-        printf '\n[config]\n' >>"$mg_conf"
-    fi
-    grep -qs "^\[templates\.$name\]" "$mg_conf" && return
-    info "Registering matugen template $name"
-    printf '\n[templates.%s]\ninput_path  = "%s"\noutput_path = "%s"\n' \
-        "$name" "$input" "$output" >>"$mg_conf"
-}
-
-# hypr/quickshell.lua (next to quickshell/ in the dotfiles repo) holds only what
-# the shell needs: keybinds, blur, animations and scale. It is added to the
-# user's own hyprland.lua with require("quickshell"); nothing else is touched.
-install_hypr() {
-    local src dst="$CONFIG_HOME/hypr"
-    src=$(realpath -m "$SRC_DIR/../hypr/quickshell.lua")
-    if [[ ! -f $src ]]; then
-        warn "the dotfiles repo is missing its hypr/quickshell.lua template ($src);"
-        warn "skipping Hyprland setup"
-        return
-    fi
-    if [[ $src == "$(realpath -m "$dst/quickshell.lua")" ]]; then
-        info "Hyprland already uses $src"
-        return
-    fi
-    if [[ ! -f $dst/hyprland.lua ]]; then
-        # Creating hyprland.lua would make Hyprland ignore an existing hyprland.conf
-        warn "no $dst/hyprland.lua found; add the keybinds, blur, animations and scale"
-        warn "from $src to your Hyprland config yourself"
-        return
-    fi
-    confirm "Add Quickshell keybinds, blur, animations and scale to $dst/hyprland.lua?" || return 0
-
-    if [[ -f $dst/quickshell.lua ]] && ! cmp -s "$src" "$dst/quickshell.lua"; then
-        local backup
-        backup="$dst/quickshell.lua.bak-$(date +%Y%m%d-%H%M%S)"
-        info "Backing up existing $dst/quickshell.lua -> $backup"
-        mv "$dst/quickshell.lua" "$backup"
-    fi
-    info "Copying quickshell.lua -> $dst"
-    cp "$src" "$dst/"
-    if ! grep -qs 'require("quickshell")' "$dst/hyprland.lua"; then
-        info "Adding require(\"quickshell\") to $dst/hyprland.lua"
-        printf '\n-- Quickshell keybinds, blur, animations and scale\nrequire("quickshell")\n' >>"$dst/hyprland.lua"
-    fi
-
-    if command -v Hyprland >/dev/null; then
-        Hyprland --verify-config -c "$dst/hyprland.lua" 2>&1 | grep -q '^config ok' ||
-            warn "Hyprland reports errors; check with: Hyprland --verify-config -c $dst/hyprland.lua"
-    fi
-    grep -qsE '"qs"' "$dst/hyprland.lua" ||
-        warn "$dst/hyprland.lua doesn't seem to autostart the shell; see the next steps below"
-}
-
-# The same for niri: niri/quickshell.kdl (keybinds, and the colours matugen
-# writes) next to the user's config.kdl, included at its end.
-install_niri() {
-    local src dst="$CONFIG_HOME/niri" tpl
-    src=$(realpath -m "$SRC_DIR/../niri/quickshell.kdl")
-    if [[ ! -f $src ]]; then
-        warn "the dotfiles repo is missing its niri/quickshell.kdl template ($src);"
-        warn "skipping niri setup"
-        return
-    fi
-    if [[ ! -f $dst/config.kdl ]]; then
-        warn "no $dst/config.kdl found; start niri once, or include $src from your config yourself"
-        return
-    fi
-    if [[ $src != "$(realpath -m "$dst/quickshell.kdl")" ]]; then
-        confirm "Add Quickshell keybinds and colours to $dst/config.kdl?" || return 0
-        if [[ -f $dst/quickshell.kdl ]] && ! cmp -s "$src" "$dst/quickshell.kdl"; then
-            local backup
-            backup="$dst/quickshell.kdl.bak-$(date +%Y%m%d-%H%M%S)"
-            info "Backing up existing $dst/quickshell.kdl -> $backup"
-            mv "$dst/quickshell.kdl" "$backup"
-        fi
-        info "Copying quickshell.kdl -> $dst"
-        cp "$src" "$dst/"
-    fi
-    if ! grep -qsE '^\s*include .*"(\./)?quickshell\.kdl"' "$dst/config.kdl"; then
-        info "Including quickshell.kdl in $dst/config.kdl"
-        printf '\n// Quickshell keybinds, and the wallpaper'"'"'s colours\ninclude "quickshell.kdl"\n' >>"$dst/config.kdl"
-    fi
-
-    tpl=$(realpath -m "$SRC_DIR/../matugen/templates/niri.kdl")
-    if [[ -f $tpl ]]; then
-        [[ -e $CONFIG_HOME/matugen/templates/niri.kdl ]] || cp "$tpl" "$CONFIG_HOME/matugen/templates/"
-        register_matugen_template niri \
-            "~/.config/matugen/templates/niri.kdl" "~/.config/niri/colors.kdl"
-    fi
-
-    if command -v niri >/dev/null; then
-        niri validate -c "$dst/config.kdl" >/dev/null 2>&1 ||
-            warn "niri reports errors; check with: niri validate"
-    fi
-    grep -qsE '^\s*spawn.*(\bqs\b|quickshell)' "$dst/config.kdl" ||
-        warn "$dst/config.kdl doesn't seem to autostart the shell; see the next steps below"
-}
-
-install_ipc_commands() {
-    info "Collecting IPC commands for the notes drawer"
-    python3 "$TARGET/scripts/gen-ipc-commands.py"
-}
-
-configure_github() {
-    local file="$HOME/.local/share/quickshell/github.json"
-    local user=$GITHUB_USER
-
-    if [[ -z $user && -e $file ]]; then
-        info "GitHub widget already configured in $file"
-        return
-    fi
-    if [[ -z $user ]] && ! ((ASSUME_YES)); then
-        read -rp "GitHub username for the contributions widget (blank to disable): " user
-    fi
-    [[ -z $user || $user =~ ^[A-Za-z0-9-]+$ ]] || die "invalid GitHub username: $user"
-
-    info "GitHub widget: ${user:-disabled}"
-    printf '{\n    "username": "%s"\n}\n' "$user" >"$file"
-}
-
-check_scale() {
-    command -v jq >/dev/null || return 0
-    local scaled
-    if [[ -n ${NIRI_SOCKET-} ]]; then
-        scaled=$(niri msg -j outputs 2>/dev/null | jq -r '.[] | select(.logical and .logical.scale != 1) | "\(.name) (\(.logical.scale)x)"') || return 0
-        [[ -z $scaled ]] && return
-        warn "monitor scale is not 1 on: $scaled"
-        warn "panels are sized for scale 1 and will look larger; set \`scale 1\` in that output's section"
-        warn "of $CONFIG_HOME/niri/config.kdl"
-        return
-    fi
-    command -v hyprctl >/dev/null || return 0
-    scaled=$(hyprctl monitors -j 2>/dev/null | jq -r '.[] | select(.scale != 1) | "\(.name) (\(.scale)x)"' 2>/dev/null) || return 0
-    [[ -z $scaled ]] && return
-    warn "monitor scale is not 1 on: $scaled"
-    warn "panels are sized for scale 1 and will look larger; set it in your Hyprland monitor rule, e.g."
-    warn "  monitor = , preferred, auto, 1"
-}
-
-install_venvs() {
-    local entry dir pkgs
-    for entry in "${VENVS[@]}"; do
-        dir=${entry%%:*}
-        pkgs=${entry#*:}
-        info "Setting up venv $dir ($pkgs)"
-        [[ -x $dir/bin/python3 ]] || python3 -m venv "$dir"
-        # shellcheck disable=SC2086
-        "$dir/bin/pip" install --quiet --upgrade $pkgs
-    done
-}
-
-# ── Updating ─────────────────────────────────────────────────────────────────
-#
-# An update fast-forwards the checkout, keeping your local changes where the
-# update doesn't touch them, then runs the *new* install.sh with
-# --finish-update to redo whatever setup the new version needs. The shell's
-# state files are gitignored now, but older checkouts still track them.
-
-# Settings the shell writes at runtime: on an update, yours win.
-is_settings_file() { [[ $1 == *.json || $1 == *.conf ]]; }
-
-# Where the installed config lives relative to the checkout: "link" (it is the
-# checkout), "copy" (a separate copy), or "none".
-install_mode() {
-    if [[ $(realpath -m "$TARGET") == "$SRC_DIR" ]]; then
-        echo link
-    elif [[ -d $TARGET && ! -L $TARGET ]]; then
-        echo copy
-    else
-        echo none
-    fi
-}
-
-# Fast-forwards the checkout to its upstream, keeping local changes to
-# settings files. Prints the revision it started from.
-pull_updates() {
-    local repo
-    repo=$(git -C "$SRC_DIR" rev-parse --show-toplevel 2>/dev/null) ||
-        die "$SRC_DIR is not a git checkout; re-clone the repo to get updates"
-    git -C "$repo" rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 ||
-        die "the current branch has no upstream to update from (git branch -u origin/<branch>)"
-
-    info "Fetching updates" >&2
-    git -C "$repo" fetch --quiet || die "git fetch failed"
-
-    local old new
-    old=$(git -C "$repo" rev-parse HEAD)
-    new=$(git -C "$repo" rev-parse '@{u}')
-    if git -C "$repo" merge-base --is-ancestor "$new" "$old"; then
-        echo "$old"
-        return
-    fi
-    git -C "$repo" merge-base --is-ancestor "$old" "$new" ||
-        die "your branch has commits of its own; merge or rebase onto $(git -C "$repo" rev-parse --abbrev-ref '@{u}') yourself"
-
-    # Local edits: settings are set aside and put back; other files only
-    # survive if the update doesn't touch them. Files the update stops
-    # tracking (now gitignored, e.g. hyprland.lua) stay yours.
-    local -a changed incoming dropped blocked=()
-    local f
-    mapfile -t changed < <(git -C "$repo" diff --name-only HEAD)
-    mapfile -t incoming < <(git -C "$repo" diff --name-only "$old" "$new")
-    mapfile -t dropped < <(git -C "$repo" diff --name-only --no-renames --diff-filter=D "$old" "$new")
-    for f in "${changed[@]}"; do
-        is_settings_file "$f" && continue
-        printf '%s\n' "${dropped[@]}" | grep -qxF -- "$f" && continue
-        # Already the updated version (e.g. install.sh checked out by hand).
-        git -C "$repo" diff --quiet "$new" -- "$f" 2>/dev/null && continue
-        printf '%s\n' "${incoming[@]}" | grep -qxF -- "$f" && blocked+=("$f")
-    done
-    if ((${#blocked[@]})); then
-        warn "you've edited files this update also changes:"
-        printf '     %s\n' "${blocked[@]}" >&2
-        die "commit or stash them (git -C $repo stash), then run --update again"
-    fi
-
-    local saved
-    saved=$(mktemp -d)
-    for f in "${changed[@]}" "${dropped[@]}"; do
-        if [[ -e $repo/$f ]]; then
-            mkdir -p "$saved/$(dirname "$f")"
-            cp -a "$repo/$f" "$saved/$f"
-        fi
-    done
-    ((${#changed[@]})) && git -C "$repo" checkout --quiet HEAD -- "${changed[@]}"
-
-    local merged=1
-    git -C "$repo" merge --ff-only --quiet "$new" || merged=0
-
-    # Untracked now: put back the ones git ignores from here on (yours to keep).
-    # Edited ones come back in the loop below anyway.
-    for f in "${dropped[@]}"; do
-        if ((merged)) && [[ -e $saved/$f && ! -e $repo/$f ]] && git -C "$repo" check-ignore -q -- "$f"; then
-            mkdir -p "$repo/$(dirname "$f")"
-            cp -a "$saved/$f" "$repo/$f"
-        fi
-    done
-
-    # Put your versions back (also when the merge failed).
-    for f in "${changed[@]}"; do
-        if [[ -e $saved/$f ]]; then
-            mkdir -p "$repo/$(dirname "$f")"
-            cp -a "$saved/$f" "$repo/$f"
-            # Worth a word only if it still differs from the update's version.
-            if ((merged)) && ! git -C "$repo" diff --quiet HEAD -- "$f"; then
-                warn "kept your $f (the update changed it too; compare: git -C $repo diff -- $f)"
-            fi
-        else
-            rm -f "$repo/$f"
-        fi
-    done
-    rm -rf "$saved"
-    ((merged)) || die "couldn't fast-forward (see git's message above); nothing was changed"
-
-    info "Updated $(git -C "$repo" rev-parse --short "$old") -> $(git -C "$repo" rev-parse --short "$new"):" >&2
-    git -C "$repo" log --oneline --no-decorate "$old..$new" | head -n 15 | sed 's/^/     /' >&2
-    echo "$old"
-}
-
-# Copy installs: brings the checkout's changes since `base` into $TARGET,
-# leaving alone files you've changed there.
-sync_copy() {
-    local base=$1 status path dst
-    while IFS=$'\t' read -r status path; do
-        dst=$TARGET/$path
-        # Yours if it differs from the version that was installed.
-        if [[ -e $dst ]] && ! git -C "$SRC_DIR" cat-file blob "$base:./$path" 2>/dev/null | cmp -s - "$dst"; then
-            if [[ $status == D ]] || is_settings_file "$path"; then
-                warn "kept your $dst"
-            else
-                warn "kept your $dst; the new version is at $dst.new"
-                cp -a "$SRC_DIR/$path" "$dst.new"
-            fi
-            continue
-        fi
-        if [[ $status == D ]]; then
-            rm -f "$dst"
-        else
-            mkdir -p "$(dirname "$dst")"
-            cp -a "$SRC_DIR/$path" "$dst"
-        fi
-    done < <(git -C "$SRC_DIR" diff --name-status --no-renames --relative "$base" HEAD -- .)
-    git -C "$SRC_DIR" rev-parse HEAD >"$TARGET/.installed-rev"
-}
-
-# The second half of --update, run from the freshly pulled script.
-finish_update() {
-    local from=$1 mode
-    mode=$(install_mode)
-    [[ $mode == none ]] && die "no install found at $TARGET; run ./install.sh first"
-
-    if [[ $mode == copy ]]; then
-        local base=$from
-        [[ -s $TARGET/.installed-rev ]] && base=$(<"$TARGET/.installed-rev")
-        info "Updating the copy at $TARGET"
-        sync_copy "$base"
-    fi
-
-    ((DEPS)) && install_packages
-    ((DEPS)) && install_theme_fonts
-    install_helpers
-    if ((HYPR && ON_HYPR)) && ! git -C "$SRC_DIR" diff --quiet "$from" HEAD -- ../hypr/quickshell.lua; then
-        info "hypr/quickshell.lua changed"
-        install_hypr
-    fi
-    if ((NIRI && ON_NIRI)) && ! git -C "$SRC_DIR" diff --quiet "$from" HEAD -- ../niri/quickshell.kdl; then
-        info "niri/quickshell.kdl changed"
-        install_niri
-    fi
-    install_ipc_commands
-    ((EXTRAS)) && install_venvs
-
-    printf '\nUpdated. Quickshell reloads its config by itself; if anything looks off,\n'
-    printf 'restart it with: qs kill; qs -d\n'
-}
-
-# One compound command, parsed whole before it runs: pulling rewrites this
-# file, and bash would otherwise read on from the new one mid-way.
-if [[ -n $FINISH_FROM ]]; then
-    finish_update "$FINISH_FROM"
-    exit
-elif ((UPDATE)); then
-    confirm "Update the Quickshell config in $SRC_DIR?" || cancelled
-    from=$(pull_updates)
-    if [[ $from == "$(git -C "$SRC_DIR" rev-parse HEAD)" ]]; then
-        info "Already up to date"
-        exit 0
-    fi
-    args=()
-    for a in "${ORIG_ARGS[@]}"; do [[ $a == --update ]] || args+=("$a"); done
-    exec "$SRC_DIR/install.sh" "${args[@]}" --finish-update "$from"
+if ((RESTORE)); then
+    take_lock
+    restore_main
+    exit 0
 fi
 
+read_manifest
+
 cat <<EOF
-Quickshell config installer
+Nirvana Shell installer
   source:  $SRC_DIR
   target:  $TARGET ($MODE)
   compositor: $( ((ON_HYPR)) && printf 'Hyprland ' ; ((ON_NIRI)) && printf niri )
   packages: $( ((DEPS)) && echo yes || echo skipped )
   extras:   $( ((EXTRAS)) && echo yes || echo no )
 EOF
-confirm "Proceed?" || cancelled
+take_lock
+check_incomplete
+plan_all
+go_ahead
+post_checks
 
-((DEPS)) && install_packages
-((DEPS)) && install_theme_fonts
-install_config
-install_helpers
-((HYPR && ON_HYPR)) && install_hypr
-((NIRI && ON_NIRI)) && install_niri
-install_ipc_commands
-configure_github
-((EXTRAS)) && install_venvs
-check_scale
-
-printf '\nDone. Next steps:\n'
+printf '\nNext steps:\n'
 ((ON_HYPR)) && cat <<EOF
-  *  Make sure your Hyprland config autostarts the shell and clipboard history,
-     e.g. inside hl.on("hyprland.start", function() ... end):
-       hl.exec_cmd("wl-paste --watch cliphist store")
+  *  The starter hyprland.lua starts the shell already. With your own config,
+     start it from hl.on("hyprland.start", function() ... end):
        hl.exec_cmd("qs")
      then log into Hyprland (or run: hyprctl reload). Quickshell keybinds, blur,
      animations and scale live in ~/.config/hypr/quickshell.lua.
 EOF
 ((ON_NIRI)) && cat <<EOF
-  *  Make sure your niri config autostarts the shell and clipboard history:
-       spawn-sh-at-startup "wl-paste --watch cliphist store"
+  *  The starter config.kdl starts the shell already. With your own config:
        spawn-at-startup "qs"
      then log into niri. Quickshell keybinds live in ~/.config/niri/quickshell.kdl.
 EOF
