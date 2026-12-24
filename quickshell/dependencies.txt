@@ -1,0 +1,83 @@
+# Nirvana Shell's dependencies: what install.sh installs, and what CI checks
+# (.github/scripts/check-packages.sh, quickshell/tests/starter-configs.sh).
+#
+#     pkg  GROUP  NAME  SOURCE
+#
+# GROUP is when install.sh installs it:
+#   base       always
+#   hyprland   when setting up Hyprland
+#   niri       when setting up niri
+#   extras     with --extras
+#   shell      Quickshell itself, unless a qs is installed already (from
+#              quickshell-git, say: the two conflict)
+#   optional   never: used when present, installed by you
+# SOURCE is official (core or extra, installed with pacman) or aur (optional
+# only: install.sh never uses the AUR).
+#
+# One package per line; a # starts a comment. Anything else is an error, for
+# install.sh and CI alike.
+
+# Qt modules the shell uses
+pkg  base  qt6-5compat              official
+pkg  base  qt6-imageformats         official
+pkg  base  qt6-multimedia           official
+pkg  base  qt6-multimedia-ffmpeg    official
+# Sound, network, Bluetooth, power
+pkg  base  pipewire                 official
+pkg  base  wireplumber              official
+pkg  base  libpulse                 official
+pkg  base  networkmanager           official
+pkg  base  bluez                    official
+pkg  base  bluez-utils              official
+pkg  base  power-profiles-daemon    official
+# Keys and tools the shell and starters run
+pkg  base  brightnessctl            official
+pkg  base  playerctl                official
+pkg  base  cava                     official
+pkg  base  cliphist                 official
+pkg  base  wl-clipboard             official
+pkg  base  grim                     official
+pkg  base  slurp                    official
+pkg  base  wf-recorder              official
+pkg  base  matugen                  official
+pkg  base  libnotify                official
+pkg  base  pacman-contrib           official   # checkupdates: the updates widget and this installer
+pkg  base  jq                       official
+pkg  base  curl                     official
+pkg  base  lm_sensors               official
+pkg  base  python                   official
+pkg  base  python-gobject           official   # the Bluetooth pairing agent
+pkg  base  mpv                      official
+pkg  base  kitty                    official
+# Type
+pkg  base  ttf-jetbrains-mono-nerd  official
+pkg  base  ttf-iosevka-nerd         official
+pkg  base  ttf-cascadia-code-nerd   official
+pkg  base  ttf-nerd-fonts-symbols   official
+pkg  base  noto-fonts               official
+pkg  base  noto-fonts-cjk           official
+pkg  base  noto-fonts-emoji         official
+pkg  base  ttf-dejavu               official
+pkg  base  adwaita-fonts            official
+
+# The compositors, with what the shell uses on each (the night light; niri's
+# X11 apps and screen sharing)
+pkg  hyprland  hyprland                  official
+pkg  hyprland  hyprsunset                official
+pkg  niri      niri                      official
+pkg  niri      gammastep                 official
+pkg  niri      xwayland-satellite        official
+pkg  niri      xdg-desktop-portal-gnome  official
+
+pkg  shell     quickshell                official
+
+# --extras: the local AI chat, the contributions widget's CLI, Spotify lyrics
+pkg  extras    ollama                    official
+pkg  extras    github-cli                official
+pkg  extras    go                        official
+
+# Used when present, never installed by install.sh
+pkg  optional  yay                                aur   # scripts/system-upgrade: AUR checks and upgrades
+pkg  optional  paru                               aur   # the same
+pkg  optional  quickshell-git                     aur   # kept instead of quickshell if installed
+pkg  optional  ttf-material-symbols-variable-git  aur   # used instead of the fetched icon font

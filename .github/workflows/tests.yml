@@ -1,6 +1,6 @@
 # Nirvana Shell's checks: whitespace and shell syntax, the regression tests
-# on Ubuntu and on Arch Linux, the packages the installer depends on, and
-# the starter compositor configs.
+# (the installer's included) on Ubuntu and on Arch Linux, the packages the
+# installer depends on, and the starter compositor configs.
 #
 # Read-only: the token can only read this repository, no secrets are used,
 # the checkout keeps no credentials, and nothing is pushed or published.
@@ -71,7 +71,7 @@ jobs:
   ubuntu:
     name: Tests (Ubuntu)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -119,6 +119,18 @@ jobs:
               "${suite[@]}"
           fi
 
+      # The installer, run for real in temporary homes with mock package
+      # tools (so nothing is ever installed), as the runner's own user.
+      - name: Installer tests, as the runner's own user
+        run: |
+          suite=(env -i PATH=/usr/bin:/bin HOME="$HOME" bash "$COPY/quickshell/tests/installer.sh")
+          if sudo -n .github/scripts/isolated.sh --check; then
+              sudo -n .github/scripts/isolated.sh --user "$(id -un)" -- "${suite[@]}"
+          else
+              echo "::warning title=No PID namespace::The installer tests ran without a PID namespace of their own"
+              "${suite[@]}"
+          fi
+
       # Root mode, which runs the tests as nobody and adds two checks: only on
       # a disposable runner, and only in a PID namespace of its own.
       - name: Upgrade script tests, as root (disposable runner only)
@@ -132,7 +144,7 @@ jobs:
   arch:
     name: Tests and packages (Arch Linux)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     container:
       # Arch is rolling, so this follows the current image, and the first
       # step brings it fully up to date (a full upgrade, never a partial
@@ -148,7 +160,7 @@ jobs:
               pacman-key --init
               pacman-key --populate archlinux
           fi
-          pacman -Syu --noconfirm --needed git nodejs util-linux coreutils curl jq
+          pacman -Syu --noconfirm --needed git nodejs util-linux coreutils curl jq python diffutils
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -180,8 +192,14 @@ jobs:
         if: runner.environment == 'github-hosted'
         run: NIRVANA_ALLOW_ROOT_TESTS=1 bash "$COPY/quickshell/tests/system-upgrade.sh"
 
+      # The installer refuses root, so these run as the user made above.
+      - name: Installer tests, as an ordinary user
+        run: |
+          setpriv --reuid=nirvana-test --regid=nirvana-test --init-groups \
+              env -i PATH=/usr/bin HOME=/home/nirvana-test bash "$COPY/quickshell/tests/installer.sh"
+
       - name: Packages in the official repositories and the AUR
-        run: .github/scripts/check-packages.sh quickshell/install.sh
+        run: .github/scripts/check-packages.sh quickshell/dependencies.txt quickshell/install.sh
 
   # The starter configs with the compositors installed: the Hyprland config
   # run through the keybinds probe against Hyprland's own API stubs, niri's

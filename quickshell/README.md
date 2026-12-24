@@ -57,27 +57,62 @@ cd ~/dotfiles/quickshell
 ./install.sh
 ```
 
-The installer:
+The installer first works out a plan, reading only, and shows it: every package it would install, every file and folder it would create or change, and what it leaves for you to do by hand and why. Nothing happens until you agree to it (`--dry-run` shows the plan and stops, with no network access and nothing written). Then it:
 
-1. Installs the packages with `pacman` (Quickshell, Qt6 extras, PipeWire, NetworkManager, BlueZ + `python-gobject` for the pairing agent, `cava`, `cliphist`, `grim`/`slurp`, `matugen`, Nerd Fonts, Noto incl. CJK, …); no AUR helper is needed
-2. Fetches the Material Symbols icon font (unless it's already installed) and the Google Fonts used by the Art Deco, Gothic, Newspaper, Wasteland, Observatory, Abyss, Devaloka, Siege, Sekiro and Grimoire themes (and the brush faces of the Cave Abode and Wabi-sabi power menus) into `~/.local/share/fonts/quickshell-themes`
-3. Symlinks the config to `~/.config/quickshell` (an existing one is backed up to `quickshell.bak-<timestamp>`)
-4. Creates the data directories (`~/Pictures/wallpapers`, `~/Pictures/Screenshots`, `~/Videos/recordings`, …), links `setwall` into `~/.local/bin`, and registers the matugen template; creates your settings files from `defaults/` (see [Your settings](#your-settings)), and any missing `hyprland.lua` or matugen colour file in `~/.config` from `../dotfiles-defaults/` (a `hyprland.lua` only if you have no `hyprland.conf`)
-5. Copies `hypr/quickshell.lua` (keybinds, blur, animations, scale) into `~/.config/hypr` and adds `require("quickshell")` to your `hyprland.lua` — after asking. For niri it copies `niri/quickshell.kdl` (keybinds, the wallpaper's colours) and includes it at the end of your `config.kdl`
+1. Installs the packages listed in [`dependencies.txt`](dependencies.txt) that are missing, with `pacman` (Quickshell, Qt6 extras, PipeWire, NetworkManager, BlueZ + `python-gobject` for the pairing agent, `cava`, `cliphist`, `grim`/`slurp`, `matugen`, Nerd Fonts, Noto incl. CJK, …); no AUR helper is needed. If everything is installed already, `pacman` isn't run at all. See [Packages](#packages) for when it won't install
+2. Fetches the Material Symbols icon font (unless it's already installed) and the Google Fonts used by the Art Deco, Gothic, Newspaper, Wasteland, Observatory, Abyss, Devaloka, Siege, Sekiro and Grimoire themes (and the brush faces of the Cave Abode and Wabi-sabi power menus) into `~/.local/share/fonts/quickshell-themes`; a font file there that's yours is kept
+3. Symlinks the config to `~/.config/quickshell`. If something is there already, it's replaced only once you've said so on its own: interactively, a second question; with `--yes`, only with `--replace-existing` as well. What was there is moved into the run's backup folder (a symlink: only the link, never what it points to)
+4. Creates the data directories (`~/Pictures/wallpapers`, `~/Pictures/Screenshots`, `~/Videos/recordings`, …), links `setwall` into `~/.local/bin` (unless you have one), and registers the matugen template; creates your settings files from `defaults/` (see [Your settings](#your-settings)), and any missing `hyprland.lua` or matugen colour file in `~/.config` from `../dotfiles-defaults/` (a `hyprland.lua` only if you have no `hyprland.conf`)
+5. Copies `hypr/quickshell.lua` (keybinds, blur, animations, scale) into `~/.config/hypr` and adds `require("quickshell")` to your `hyprland.lua`. For niri it copies `niri/quickshell.kdl` (keybinds, the wallpaper's colours) and includes it at the end of your `config.kdl`
 6. Generates the notes drawer's IPC command list and asks for a GitHub username for the contributions widget
 
-Run it as your normal user, not root; it calls `sudo` itself.
+Run it as your normal user, not root; it calls `sudo` itself, for `pacman` only. Each step's folders are checked again right before it's made, after you've agreed to the plan.
+
+#### Your files are kept safe
+
+- Existing files and symlinks are never written through, nor replaced: a config of yours that's a symlink (into a dotfiles repo, say), a dangling one, or one inside a symlinked folder (`~/.config/hypr` → somewhere else) is left exactly as it is, and the plan tells you what to add to it yourself.
+- Files it does change (adding `require("quickshell")` to your `hyprland.lua`, say) are copied into a backup first, the copy checked, then the new version written next to the original and renamed over it, so a file is never left half-written.
+- Each run that changes anything gets a backup folder of its own, private to you, in `~/.local/state/nirvana-shell/backups/<time>-<random>/`. Its `journal.tsv` records each step before it's made and again once it's done (the installer's revision and checksum, each path, what was there before and after), next to the copies; `RESTORE.txt` says how to undo the run.
+- Only one install, update or restore runs at a time.
+- If a run is stopped part-way (killed, Ctrl+C, a crash), the next one says so and won't go ahead until you've restored it (`--restore` then knows what was done), or removed its folder yourself. That's recovery from the installer being stopped. A power cut usually recovers the same way, but isn't guaranteed to: the journal and backup copies are flushed to disk before each change, but a file system may still lose the last renames in a crash.
+- The checkout must be inside your home folder (`~/nirvana-shell`, say), with no symlink on the way: the installer writes inside your home only.
+
+#### Restoring
+
+```bash
+./install.sh --restore ~/.local/state/nirvana-shell/backups/<folder> --dry-run   # what it would do
+./install.sh --restore ~/.local/state/nirvana-shell/backups/<folder>             # do it
+```
+
+A restore undoes one run, newest step first: it puts back the files it changed, moves back what it moved aside, and removes what it created. It first checks the backups are as they were made and that nothing it would touch has changed since: if you've edited a file the run created or changed, or added files inside a folder it copied, it stops before changing anything and lists them. Files you've added in folders it created are kept, with their folders. With several runs, restore the newest first.
+
+Like the install, a restore checks each step again right before making it (its folders, its state, its backup), and stops rather than undo an edit made meanwhile. If there's nothing to undo (a run stopped before its first change), the restore marks the run resolved, so the next install can go ahead.
+
+Restoring puts back **files only**: packages it installed stay installed, and git changes to the checkout stay (`git log` and `git reflog` show those).
+
+#### Packages
+
+Packages are installed only on a fully upgraded system, so never as a partial upgrade, and the installer never upgrades or syncs anything itself:
+
+- it runs `checkupdates` first: if anything has an update pending, it stops and asks you to upgrade with your distribution's updater (on Omarchy, Omarchy's own), then to run it again;
+- it then checks that `pacman` would install the same versions from your local package databases as the mirrors have now, and stops if your databases are out of date;
+- if the check can't be made (no network, no `checkupdates`, a mirror failing), it stops too, even when asked interactively: an unknown state isn't taken as an upgraded one.
+
+Nothing changes before any of these stops. `pacman` itself still asks before installing.
 
 | Flag | Effect |
 |---|---|
+| `-n`, `--dry-run` | Show the plan and stop: no network, nothing written |
 | `--copy` | Copy the config instead of symlinking it |
-| `--no-deps` | Skip package and font installation |
-| `--extras` | Also install `ollama`, `github-cli` and `go` (for the Spotify lyrics), and create the Python venvs for Anime/Manga/Novel |
+| `--no-deps` | Skip package and font installation (the plan lists any missing packages) |
+| `--extras` | Also install `ollama`, `github-cli` and `go` (for the Spotify lyrics), and create the Python venvs for Anime/Manga/Novel (a venv that's there already is left alone) |
 | `--no-hypr`, `--no-niri` | Leave `~/.config/hypr` or `~/.config/niri` untouched |
 | `--compositor C` | `hyprland`, `niri` or `both`: which to install and set up (otherwise those already installed, or Hyprland) |
 | `--github USER` | GitHub user for the contributions widget (blank disables it) |
-| `-y`, `--yes` | Don't prompt for confirmation |
-| `--update` | Pull the latest changes and redo the setup they need (see [Updating](#updating)) |
+| `-y`, `--yes` | Don't prompt for confirmation (an existing `~/.config/quickshell` still needs `--replace-existing`) |
+| `--replace-existing` | Allow replacing an existing `~/.config/quickshell` |
+| `--update` | Disabled in this preview (see [Updating](#updating)) |
+| `--restore DIR` | Undo the run whose backup folder is `DIR` (see [Restoring](#restoring)) |
 
 ### Hyprland and niri
 
@@ -97,19 +132,14 @@ One shell runs on both. `services/Compositor.qml` tells which it's on and gives 
 
 ### Updating
 
-When the repo gets new commits, update from the folder you installed from:
+`./install.sh --update` is **disabled in this preview**: with a symlinked install the checkout is the running shell's own config, and pulling into it can't yet be interrupted safely, nor undone. Until interruption-safe updates are done, update with git yourself, then let the installer catch up on setup:
 
 ```bash
-cd ~/dotfiles/quickshell
-./install.sh --update
+cd ~/nirvana-shell
+git pull --ff-only
+./install.sh --dry-run    # what the new version needs
+./install.sh
 ```
-
-This:
-
-1. Fetches and fast-forwards your checkout to its upstream branch, listing the new commits
-2. Runs the **new** `install.sh` to catch up on whatever the update needs: new packages and fonts, missing state files from `defaults/`, the `setwall` link and matugen template, the IPC command list, and `hypr/quickshell.lua` or `niri/quickshell.kdl` when it changed (after asking, with your old copy backed up as `….bak-<timestamp>`)
-
-`--no-deps`, `--no-hypr`, `--extras` and `--yes` work as they do for installing, e.g. `./install.sh --update --no-deps` to skip `pacman`. Quickshell reloads its config by itself when files change; if anything looks off afterwards, restart it with `qs kill; qs -d`.
 
 #### Your settings
 
@@ -136,7 +166,7 @@ What you change in the shell is saved to files inside the config folder, which g
 | `calendar_notes.conf`, `notepad.conf`, `notes.conf`, `pet.json` | Calendar notes, notepad, notes drawer, bar pet |
 | `ipc-commands.json` | Generated by the installer |
 
-A new install starts from the copies in `defaults/`: the installer creates any of these files that's missing from there, so deleting one resets that setting on the next `./install.sh --update`.
+A new install starts from the copies in `defaults/`: the installer creates any of these files that's missing from there, so deleting one resets that setting on the next `./install.sh`.
 
 The same goes for the files outside `quickshell/` that each install owns. They're created once from `dotfiles-defaults/` in the repo and never updated afterwards:
 
@@ -145,34 +175,9 @@ The same goes for the files outside `quickshell/` that each install owns. They'r
 | `hypr/hyprland.lua`, `niri/config.kdl` | Your Hyprland and niri configs (the repo's copies are only starting points) |
 | `hypr/colors.lua`, `hypr/colors.conf`, `niri/colors.kdl`, `kitty/colors.conf`, `rofi/colors.rasi`, `cava/config` | Colours written by matugen on every wallpaper change |
 
-#### If you've changed code
-
-Edits to files the update doesn't touch are left as they are. If you've edited a file the update also changes, the update stops before changing anything and lists the files. Commit or stash them, update, then bring your edits back:
-
-```bash
-git stash
-./install.sh --update
-git stash pop      # may need resolving if your edits clash with the update
-```
-
-If your branch has commits of its own, the update won't merge them for you: `git pull --rebase` (or merge) yourself, then run `./install.sh --update` to catch up on setup.
-
 #### `--copy` installs
 
-The checkout is updated as above, and then the copy in `~/.config/quickshell` is brought up to date file by file. Files you've changed in the copy are kept, and the new version is put next to them as `<file>.new` for you to compare.
-
-#### Updating an older install
-
-Older checkouts still track the settings files, `hyprland.lua` and the matugen colour files, so a plain `git pull` (or an older `--update`) stops on them, or deletes your `hyprland.lua`. Get the new installer first, then update:
-
-```bash
-cd ~/dotfiles/quickshell
-git fetch
-git checkout '@{u}' -- install.sh
-./install.sh --update
-```
-
-Your settings carry over: the files you'd changed, `hyprland.lua` and your colours included, are kept as they are, and the ones you hadn't are recreated from `defaults/` and `dotfiles-defaults/`.
+`git pull` doesn't reach a `--copy` install: the copy in `~/.config/quickshell` stays as it was until you install again, with `--replace-existing` (the old copy, your settings in it included, goes into the run's backup folder).
 
 ### After installing
 
