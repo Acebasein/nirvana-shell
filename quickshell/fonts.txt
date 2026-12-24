@@ -1,0 +1,100 @@
+# The fonts Nirvana Shell's installer fetches: the desktop themes' type and
+# the icon font. Read by install.sh and by CI (.github/scripts/check-fonts.sh).
+# The fonts that come as Arch packages are in dependencies.txt.
+#
+#     source  NAME  REPOSITORY  COMMIT
+#     font    SOURCE  LICENCE  SIZE  SHA256  FILE  PATH  FAMILY
+#
+# REPOSITORY is on raw.githubusercontent.com, and COMMIT the full SHA of the
+# commit the fonts are taken from, so what a URL gives never changes. SIZE is
+# in bytes. FILE is the name to install it as, - for PATH's own. PATH is in
+# the repository. FAMILY (the rest of the line) is the name the shell's QML
+# uses. A # starts a comment. Anything else is an error, for install.sh and CI
+# alike.
+#
+# LICENCE is the font's own, checked in three places at these commits: the
+# licence file next to it, the catalogue's METADATA.pb, and the font's name
+# table (Material Symbols has only the first: its repository's LICENSE and
+# README). The fonts are fetched from their publishers, not part of this
+# repository. Don't add one without checking its licence the same way.
+#
+# To move to newer versions: change COMMIT, run
+# .github/scripts/check-fonts.sh --download, which prints the size and
+# checksum of each font that's changed, and check the licences again. It
+# stops a download at the SIZE listed: for a font that's larger now, put
+# 99999999 there first, to be told what it is.
+
+source  google-fonts      https://raw.githubusercontent.com/google/fonts                  ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9
+source  material-symbols  https://raw.githubusercontent.com/google/material-design-icons  10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7
+
+# The desktop themes
+font  google-fonts      OFL-1.1       132292  f5bf8a9159adfc5b9c756c85d812a4fd1299b8916fefdf39ad4b24ade6d8d0cf  -  ofl/limelight/Limelight-Regular.ttf  Limelight
+font  google-fonts      OFL-1.1       130176  457f2d03263f58e5a6dbcc1b607b10dff6581e7cf9c4ebdf330ec3e6772a3558  -  ofl/poiretone/PoiretOne-Regular.ttf  Poiret One
+font  google-fonts      OFL-1.1       118588  9255abdb5f393bc51e101abbd07a716a977fd3e15472b1b84b260f426a342bfd  -  ofl/josefinsans/JosefinSans[wght].ttf  Josefin Sans
+font  google-fonts      OFL-1.1       130984  c22b42ca690be7ea07d04415ac70b48603dff88e854738cba4bd87027b905ef1  -  ofl/josefinsans/JosefinSans-Italic[wght].ttf  Josefin Sans
+font  google-fonts      OFL-1.1        88508  d64afc0547059dd2e4a78da48bda0aba0a9901be58c7f8c201a8b2b6b4492cc8  -  ofl/unifrakturmaguntia/UnifrakturMaguntia-Book.ttf  UnifrakturMaguntia
+font  google-fonts      OFL-1.1       193492  701b299d8dc002a2b4bea2ff0f1272c0e4081a2835914354804565c410d0c637  -  ofl/grenzegotisch/GrenzeGotisch[wght].ttf  Grenze Gotisch
+font  google-fonts      OFL-1.1       125468  f4d83d34d1f6c741193e4acf4b3dff9531e5a67b6aa65228d00a7db72a4e0f34  -  ofl/cinzel/Cinzel[wght].ttf  Cinzel
+font  google-fonts      OFL-1.1       425288  ba5564634b93a8f8ba57b48cd4f1ae7417d2b4656fbac779028679b00de3cf12  -  ofl/alegreya/Alegreya[wght].ttf  Alegreya
+font  google-fonts      OFL-1.1       425852  fa915eec76227935dc5fb678953c94b71287c360928013cfdb441dfe52f5a391  -  ofl/alegreya/Alegreya-Italic[wght].ttf  Alegreya
+font  google-fonts      OFL-1.1       300724  c40f2293766a503bc70cce9e512ef844a4ccb7cbcde792fe2ea31d191917d8d6  -  ofl/playfairdisplay/PlayfairDisplay[wght].ttf  Playfair Display
+font  google-fonts      OFL-1.1       278688  a5e26dc5e2e77fb2803a0bf02fd4f81ee136ec8dea863ccdb0c59a263b21378b  -  ofl/playfairdisplay/PlayfairDisplay-Italic[wght].ttf  Playfair Display
+font  google-fonts      OFL-1.1       249668  42717a1280b523a506ca2b0285cca380e77fe214b1f6e3d75a8b925005f19eac  -  ofl/oldstandardtt/OldStandard-Regular.ttf  Old Standard TT
+font  google-fonts      OFL-1.1       267128  7d831e9d799ad23ee98e889381a9db2a283b2dac7f228dd5c06071decb9c54db  -  ofl/oldstandardtt/OldStandard-Bold.ttf  Old Standard TT
+font  google-fonts      OFL-1.1       272692  4b9522f4711317fc06e2413a58b4662c249cb707df193d682b9d640e365ef564  -  ofl/oldstandardtt/OldStandard-Italic.ttf  Old Standard TT
+font  google-fonts      OFL-1.1       170812  a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab  -  ofl/anton/Anton-Regular.ttf  Anton
+font  google-fonts      OFL-1.1        42624  208b13d15387c282a1c0c439a8e4c38809243d15c361b31da440b25a7e4f39ae  -  ofl/stardosstencil/StardosStencil-Regular.ttf  Stardos Stencil
+font  google-fonts      OFL-1.1        33044  6b15f50b1b358512d922b5f11937af17e90704587e1d7fb009f1715d2d5dfa74  -  ofl/stardosstencil/StardosStencil-Bold.ttf  Stardos Stencil
+font  google-fonts      OFL-1.1       329916  758ec880296a8bdaf736a31fc57e90fa16673d8c357efc3c36bdb6582d625f0a  -  ofl/bigshouldersstencil/BigShouldersStencil[opsz,wght].ttf  Big Shoulders Stencil
+font  google-fonts      OFL-1.1       102480  583cec5da3b84bc4dc7c9c72e2a565c94d34e431518b19d7e250b7830ad5f996  -  ofl/barlowcondensed/BarlowCondensed-Regular.ttf  Barlow Condensed
+font  google-fonts      OFL-1.1       103360  262bd143292ce479ee0cd09a42b47ab173fca8e9c6eb5ed0b5c8a845bc371d17  -  ofl/barlowcondensed/BarlowCondensed-Medium.ttf  Barlow Condensed
+font  google-fonts      OFL-1.1       109428  7b619d14bc2327509a9ef32b0890f709626f7ecc9ff61191c2a4314c5499d2d9  -  ofl/barlowcondensed/BarlowCondensed-SemiBold.ttf  Barlow Condensed
+font  google-fonts      OFL-1.1       109912  e476562ec9c1e16cf16475895b511f08c804f438cc9a9f80a44ea50a0eeb5b65  -  ofl/barlowcondensed/BarlowCondensed-Bold.ttf  Barlow Condensed
+font  google-fonts      OFL-1.1       105776  e8c7242f612b13d026e18a94b63b0fd079e91a3faf009d1b6981dbb5f16d1153  -  ofl/barlowsemicondensed/BarlowSemiCondensed-Regular.ttf  Barlow Semi Condensed
+font  google-fonts      OFL-1.1       105560  4998b693a190b76f2b11315844345a8546c1e2e6a320905507a9eed04edf8b48  -  ofl/barlowsemicondensed/BarlowSemiCondensed-Medium.ttf  Barlow Semi Condensed
+font  google-fonts      OFL-1.1       109772  bd299f4bc5b44d30be8d42e9bad3a5df7d66af1cd55d0ed72a8b8916360a1424  -  ofl/barlowsemicondensed/BarlowSemiCondensed-SemiBold.ttf  Barlow Semi Condensed
+font  google-fonts      OFL-1.1       111772  5bd6757e459a110da81b44532f0f43058e2dab2401688abca84f2fdbde193cbb  -  ofl/barlowsemicondensed/BarlowSemiCondensed-Bold.ttf  Barlow Semi Condensed
+font  google-fonts      OFL-1.1       111340  6ce28204c8a48369f254055fccf1784fe10ec7fcc26f84a300d5165ddfc0cb0a  -  ofl/barlowsemicondensed/BarlowSemiCondensed-Italic.ttf  Barlow Semi Condensed
+font  google-fonts      Apache-2.0    166180  a776fcb4ceb8bdf03e2967688ebdad42680de5b91a7e62c17e718ae212d14bc4  -  apache/specialelite/SpecialElite-Regular.ttf  Special Elite
+font  google-fonts      OFL-1.1       194992  fe9705bbde51af802719246d4608d08d37bde956ab99d9a590da996a5221a24c  -  ofl/imfellenglish/IMFeENrm28P.ttf  IM FELL English
+font  google-fonts      OFL-1.1       202368  47cd75dce54b1f2e0831359d22d5e688f519d68ae45706b664fd310fd0e3ccf7  -  ofl/imfellenglish/IMFeENit28P.ttf  IM FELL English
+font  google-fonts      OFL-1.1       183932  102324fb5434bb5da7963533426b0ad44c85bbc9e7755067535c9d11464a176b  -  ofl/imfellenglishsc/IMFeENsc28P.ttf  IM FELL English SC
+font  google-fonts      OFL-1.1       851176  ef9512f92f6d579e5dc75af59a5a4b1b8b47d2eda89e00b954d44520e5369027  -  ofl/ebgaramond/EBGaramond[wght].ttf  EB Garamond
+font  google-fonts      OFL-1.1       754468  bba2c4499c93c9612b90b9825d32b07da52fce2fe57562a1eb6b833553f93c4e  -  ofl/ebgaramond/EBGaramond-Italic[wght].ttf  EB Garamond
+font  google-fonts      OFL-1.1        47888  03044ab65228b0554c9a5c1e63df29d4e58a71857e212801aaf768dfd106bdf0  -  ofl/marcellussc/MarcellusSC-Regular.ttf  Marcellus SC
+font  google-fonts      OFL-1.1        64344  b62301163788bc5b7f8fcac0b74b184e34e1827e577b499ecb724da065098f87  -  ofl/michroma/Michroma-Regular.ttf  Michroma
+font  google-fonts      OFL-1.1       153192  139dce659100a83bf95b48474696e448bee95631ef84fd3d0437ced2bf33cf73  -  ofl/b612/B612-Regular.ttf  B612
+font  google-fonts      OFL-1.1       100932  91749541ac7b2c328b58832b7e2c4df809d7e2ba38d62a3a5aa3f8e38b271814  -  ofl/b612/B612-Bold.ttf  B612
+font  google-fonts      OFL-1.1       106128  57fd8a0d3c8baf066f21c0a3034af277887a0b17b8c18cbbcc1c642640dd149f  -  ofl/b612/B612-Italic.ttf  B612
+font  google-fonts      OFL-1.1       140292  b98cb96cc8a6206dae08c063d60902df7e6d40f86139ebdb97256704253c9c69  -  ofl/b612mono/B612Mono-Regular.ttf  B612 Mono
+font  google-fonts      OFL-1.1       139456  b467b1d19fdabed42be51d87e38c86645ceeff2f828f294775188d00d1fd68ca  -  ofl/b612mono/B612Mono-Bold.ttf  B612 Mono
+font  google-fonts      OFL-1.1       407304  b52af3a3b457f9b2278612b73c97eaf28270ffc91c99e4c90471cc15bb8748c6  -  ofl/eczar/Eczar[wght].ttf  Eczar
+font  google-fonts      OFL-1.1       761856  75ae873e5e3f9c30fb962a3d283b9f5e7bc5bca57822a2aa926753b297b150ca  -  ofl/tirodevanagarisanskrit/TiroDevanagariSanskrit-Regular.ttf  Tiro Devanagari Sanskrit
+font  google-fonts      OFL-1.1       765048  9641914032154ea68a7caed100320cf547d63891a1e3962033ba91dc9c33ac2b  -  ofl/tirodevanagarisanskrit/TiroDevanagariSanskrit-Italic.ttf  Tiro Devanagari Sanskrit
+font  google-fonts      OFL-1.1        33240  3ee3d56584bab8c9e3f59cc3360aa8a36e219dcf0a9f3c8928e3da5a19277e3f  -  ofl/germaniaone/GermaniaOne-Regular.ttf  Germania One
+font  google-fonts      OFL-1.1       288320  478a15d7145cf94565cfc1aeb33596aeb0118c7d86a84d061ddf46de3d7dfda3  -  ofl/texturina/Texturina[opsz,wght].ttf  Texturina
+font  google-fonts      OFL-1.1       292320  d5827e6531510e9b5e2a95f3042ee7463b0b1f320f9a4146159a553482f6e339  -  ofl/texturina/Texturina-Italic[opsz,wght].ttf  Texturina
+font  google-fonts      OFL-1.1      5857936  6d2546bb189c732a8ca29af9e22457b152387d158aa459e4ac2ce1e51788b7fb  -  ofl/mashanzheng/MaShanZheng-Regular.ttf  Ma Shan Zheng
+font  google-fonts      OFL-1.1      8430348  82728ebafc8c97391e2dab633414a806f344b8e4e2227d307179f07b548fca61  -  ofl/yujisyuku/YujiSyuku-Regular.ttf  Yuji Syuku
+font  google-fonts      OFL-1.1      5442512  4c051a78a21c4e8e9dccf1c754776d33f356b8cc6ef95d9b64761b9bae814b84  -  ofl/zenoldmincho/ZenOldMincho-Regular.ttf  Zen Old Mincho
+font  google-fonts      OFL-1.1      5436460  d6b95c1ff45c8dac153d28961e4c37d7d03b648330c71f884d124dc652a13c0d  -  ofl/zenoldmincho/ZenOldMincho-Bold.ttf  Zen Old Mincho
+font  google-fonts      OFL-1.1      5507920  8c5cf7a136837ee705d06bbc133ea18ac06b7dd284f38aace91f5de36725c315  -  ofl/zenantique/ZenAntique-Regular.ttf  Zen Antique
+font  google-fonts      OFL-1.1      8525588  94fda16384f3bdac24376a000c57e99abfa314961bd89ef27badfb7410322003  -  ofl/yujiboku/YujiBoku-Regular.ttf  Yuji Boku
+font  google-fonts      OFL-1.1        56316  5347a2e155589ecf667d4b766613c8ee003edde9f83717fd24c09599a4b1ecc0  -  ofl/pirataone/PirataOne-Regular.ttf  Pirata One
+font  google-fonts      OFL-1.1       135740  55939a5664e06807e87fa4af64f52039ead12f002dda8317393fdce2f7ff57fe  -  ofl/metamorphous/Metamorphous-Regular.ttf  Metamorphous
+font  google-fonts      OFL-1.1       269312  a2a530303d326473b69ab7863b879e9203ec747e51d5fa7c7b19e0e975e00740  -  ofl/spectral/Spectral-Light.ttf  Spectral
+font  google-fonts      OFL-1.1       261088  c89021dc20720c8d0dcf40b0b2f6e00c13665fa8041717f581396f51b8c78f5d  -  ofl/spectral/Spectral-Regular.ttf  Spectral
+font  google-fonts      OFL-1.1       270468  7ec97244259db4008c4b1224c7914e5371c797c0044af9d85c2d761ba0e5f787  -  ofl/spectral/Spectral-Italic.ttf  Spectral
+font  google-fonts      OFL-1.1       272920  f385bc588599c879112272711d4acecc126674009d747a27284f59e93a240e83  -  ofl/spectral/Spectral-Medium.ttf  Spectral
+font  google-fonts      OFL-1.1       273068  5f86915a744832ecf6e4a17ab04bea091b9fa992ef5164ff65ae34c1da2fe94b  -  ofl/spectral/Spectral-SemiBold.ttf  Spectral
+font  google-fonts      OFL-1.1       273220  70ddb1ec6ae3b0b8d0c79231f670de786978f19baeba2130757526e407aebf9b  -  ofl/spectral/Spectral-Bold.ttf  Spectral
+font  google-fonts      OFL-1.1       260936  11b89ee8eff243c4068a9fc105650f8d90005b288f90c98c6d40fecd85a0306d  -  ofl/spectralsc/SpectralSC-Regular.ttf  Spectral SC
+font  google-fonts      OFL-1.1       272768  68169569f117fd5aa62dc443cc99683a492922b00fdc3be6df7ccf59dadd8418  -  ofl/spectralsc/SpectralSC-Medium.ttf  Spectral SC
+font  google-fonts      OFL-1.1       272916  7b907d97835d68c84abe35c6a3294aeedf7ac271ced70292502019b667034477  -  ofl/spectralsc/SpectralSC-SemiBold.ttf  Spectral SC
+font  google-fonts      OFL-1.1        38576  f42db2dd16e642258e35782916eceb1dcdbea06fb958d77ad71dc5963587e8fd  -  ofl/orbitron/Orbitron[wght].ttf  Orbitron
+font  google-fonts      OFL-1.1       359804  1b3a7437ba2af80e465e773ed60c5036d1ba6ace492d89046dbcf18fb31e4e88  -  ofl/rubik/Rubik[wght].ttf  Rubik
+font  google-fonts      OFL-1.1       354984  08c6c4018a5ada8b517407b46897e46cf6ebb106853fbd3e89addb51d3b59c62  -  ofl/rubik/Rubik-Italic[wght].ttf  Rubik
+
+# Icons, all over the shell. Skipped when the family is installed already
+# (ttf-material-symbols-variable-git, say).
+font  material-symbols  Apache-2.0  15235612  7e74e36533ccee12c2b81e75bfcf3ccf123d3bb7e7e46d65d94445f23db0c97c  MaterialSymbolsRounded.ttf  variablefont/MaterialSymbolsRounded[FILL,GRAD,opsz,wght].ttf  Material Symbols Rounded

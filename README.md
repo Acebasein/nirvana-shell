@@ -32,7 +32,6 @@ and distinctive visual themes.
 - Monitor-aware settings and supported bar popups.
 - Shared home-display behavior for Edge Line and Companion.
 - Expanded customization Book with a dedicated multi-monitor chapter.
-- Clipboard history integration in the isolated test environment.
 - Notepad and configurable right-edge actions.
 - Weather panel and additional palette customization.
 
@@ -52,33 +51,60 @@ The lock screen and remaining session visuals are under development.
 ## Development Status
 
 Nirvana Shell is currently a development preview, not a stable release.
+It isn't ready to be anyone's everyday desktop yet.
 
-Initial testing has focused on an isolated Quickshell session
-running on Omarchy with Hyprland.
+It is made for **Arch Linux** with **Hyprland**, and also runs on
+Omarchy, where packages are left to Omarchy's own updater.
+Niri works too, with fewer features and much less testing.
+Other distributions aren't supported.
 
-### Compatibility and limitations
+### Limitations
 
-- Niri and NixOS require further validation.
-- Lock, suspend and session integration require further testing.
-- Several system-management features remain disabled to avoid
-  conflicts with the existing Omarchy environment.
-- Clipboard history collection currently requires the isolated
-  test environment.
-- The original Workspace Disc is preserved but disabled.
+- The screen doesn't lock when idle, nor before every kind of suspend.
+- There is no polkit agent, so apps that ask for administrator rights
+  that way fail unless you run an agent of your own.
+- The AI chat and the anime, manga and novel readers haven't had a
+  security review.
+- Clipboard history isn't collected outside the isolated test environment.
+- The installer's `--update` is disabled.
+- Fractional scaling and mixed-DPI monitors aren't tested.
+
+The full list is under
+[Preview limitations](quickshell/README.md#preview-limitations).
+
+### Good to know
+
+- Window styling, desktop effects, Firefox theming and the Workspace Disc
+  are optional, and off until you turn them on.
 - Edge Line and Companion use a shared home display.
 - Wallhaven API keys are configured individually by users.
 
-General-purpose installation instructions will be published
-after portability and integration testing.
+## Installation
+
+To try the preview, preferably in a virtual machine or on a spare
+computer, see [Installation](quickshell/README.md#installation). The
+installer shows its whole plan before changing anything, keeps backups of
+what it changes, and can undo it.
 
 ## Roadmap
 
+Before the first public alpha:
+
+- Clean Arch Linux installation and integration testing.
+- A polkit agent, and reliable manual, idle and suspend locking.
+- Clipboard history with privacy controls.
+- A security review of the AI backend and the reader integrations.
+- Interruption-safe updates.
+- Mixed-DPI and fractional scaling validation.
+
+Alongside and after it:
+
 - Complete Kerala Monsoon.
-- Introduce configurable compatibility profiles.
-- Validate Niri and NixOS support.
-- Improve installation and dependency management.
-- Develop additional original desktop themes.
-- Publish the first official alpha release.
+- Broader Niri testing.
+- Additional original desktop themes.
+
+NixOS support is a possible future enhancement. It isn't part of the
+alpha, and nothing in the shell or its installer supports NixOS today.
 
 ## Acknowledgements
 
@@ -91,6 +117,17 @@ upstream contributor acknowledgements are retained.
 
 See [UPSTREAM.md](UPSTREAM.md) for the original project
 documentation and complete upstream credits.
+
+### Fonts
+
+The installer downloads the desktop themes' type from
+[Google Fonts](https://github.com/google/fonts), each family under its
+designers' own licence: the SIL Open Font License 1.1, or for Special
+Elite the Apache License 2.0. The icons are Google's
+[Material Symbols](https://github.com/google/material-design-icons)
+(Apache License 2.0). [quickshell/fonts.txt](quickshell/fonts.txt) lists
+every one with its licence and exact source. The fonts are not part of
+this repository, and its licence doesn't apply to them.
 
 ## License
 

@@ -92,11 +92,25 @@ exit 2
 EOF
 cat >"$M/curl" <<'EOF'
 #!/usr/bin/env bash
+# Mock curl: gives "font bytes of NAME", NAME the last part of the URL. The
+# lines of $MD/curl-bad say what to do instead for a NAME: fail (nothing),
+# partial (some of it, then fail), wrong (the same size, other bytes), short,
+# long, or page (another page, as a redirect not followed would give).
 printf 'curl %s\n' "$*" >>"$MD/calls"
 out= url=
 while (($#)); do case $1 in -o) out=$2; shift ;; --) url=$2; shift ;; esac; shift; done
+name=${url##*/}
 [[ -e $MD/curl-fails ]] && exit 22
-printf 'font bytes of %s\n' "${url##*/}" >"$out"
+bad=$(awk -v n="$name" '$1 == n { print $2 }' "$MD/curl-bad" 2>/dev/null)
+case $bad in
+    fail) echo "curl: (6) Could not resolve host" >&2; exit 6 ;;
+    partial) printf 'font by' >"$out"; echo "curl: (18) transfer closed" >&2; exit 18 ;;
+    wrong) printf 'FONT bytes of %s\n' "$name" >"$out" ;;
+    short) printf 'font bytes' >"$out" ;;
+    long) printf 'font bytes of %s\nand more\n' "$name" >"$out" ;;
+    page) printf '<html>302</html>\n' >"$out" ;;
+    *) printf 'font bytes of %s\n' "$name" >"$out" ;;
+esac
 EOF
 cat >"$M/fc-list" <<'EOF'
 #!/usr/bin/env bash
@@ -127,6 +141,16 @@ for d in quickshell dotfiles-defaults hypr niri matugen; do
 done
 rm -rf "$TPL/repo/quickshell/.git"
 rm -f "$TPL/repo/quickshell/ipc-commands.json"
+# The font manifest, with the sizes and checksums of what the mock curl gives.
+while IFS= read -r line; do
+    if [[ $line == font\ * ]]; then
+        read -r _ src lic _ _ file path family <<<"$line"
+        name=${path##*/}; name=${name//\[/%5B}; name=${name//\]/%5D}
+        printf 'font bytes of %s\n' "$name" >"$W/font"
+        line="font $src $lic $(stat -c %s "$W/font") $(sha256sum "$W/font" | cut -d' ' -f1) $file $path $family"
+    fi
+    printf '%s\n' "$line"
+done <"$ROOT/quickshell/fonts.txt" >"$TPL/repo/quickshell/fonts.txt"
 (
     cd "$TPL/repo" && git init -q -b main && git add -A &&
         git -c user.name=t -c user.email=t@t commit -qm "repo" >/dev/null
@@ -456,15 +480,169 @@ inst --no-deps --yes --compositor hyprland
 expect "--no-deps lists what's missing, installing nothing" 0 "not installed \(--no-deps\): qt6-5compat"
 check "nothing checked or installed" eval '! called "^(sudo|checkupdates|curl)"'
 
-echo "## Fonts and extras"
+echo "## Fonts"
+F=$H/.local/share/fonts/quickshell-themes
+NFONTS=$(grep -c '^font ' "$TPL/repo/quickshell/fonts.txt")
+fonts_in() { find "$F" -mindepth 1 2>/dev/null | wc -l; }
+# Every font in place is as the manifest says, mode 644, and nothing else is there.
+fonts_right() {
+    local src lic size sum file path rest c=0
+    while read -r _ src lic size sum file path rest; do
+        [[ $file == - ]] && file=${path##*/}
+        [[ -f $F/$file && ! -L $F/$file && $(stat -c '%a %s' "$F/$file") == "644 $size" && $(sha256sum <"$F/$file") == "$sum  -" ]] || return 1
+        c=$((c + 1))
+    done < <(grep '^font ' "$REPO/quickshell/fonts.txt")
+    ((c == NFONTS)) && [[ $(fonts_in) == "$NFONTS" ]]
+}
+fresh
+cp "$ROOT/quickshell/fonts.txt" "$REPO/quickshell/fonts.txt"
+inst --dry-run --yes --compositor hyprland
+expect "the real font manifest is read, and the plan says how much it downloads" 0 "download $NFONTS fonts \([0-9]+ MB\) and check them all"
+check "a dry run downloads nothing" eval '! called "^curl"'
 fresh
 inst --yes --compositor hyprland
-check "missing fonts are fetched, each into place whole" eval '[[ -f $H/.local/share/fonts/quickshell-themes/Cinzel[wght].ttf ]] && called "^fc-cache"'
-fresh
-mkdir -p "$H/.local/share/fonts/quickshell-themes"
-printf 'mine\n' >"$H/.local/share/fonts/quickshell-themes/Anton-Regular.ttf"
+expect "fonts install" 0 "To undo it"
+r=$(last_run)
+check "every one as the manifest says" fonts_right
+check "from the pinned commits only, over https, following no redirects" eval '[[ $(grep -c "^curl " "$MD/calls") == "$NFONTS" ]] && ! grep "^curl " "$MD/calls" | grep -vE -- "--proto =https .* -- https://raw\.githubusercontent\.com/google/[a-z-]+/[0-9a-f]{40}/[^ ]+$" && ! grep -qE " (--location[a-z-]*|-[a-zA-Z]*L[a-zA-Z]*) " "$MD/calls"'
+# Each call: -q first (so no ~/.curlrc), a limit on each try and on retrying,
+# and that font's own size as the most it may be.
+curl_args_ok() {
+    local call name max
+    while IFS= read -r call; do
+        [[ $call == "curl -q "* && $call == *" --max-time "[1-9]* && $call == *" --retry-max-time "[1-9]* && $call == *" --speed-time "[1-9]* ]] || return 1
+        name=${call##*/}; name=${name//%5B/[}; name=${name//%5D/]}
+        max=${call#* --max-filesize }; max=${max%% *}
+        [[ $max == "$(awk -v n="/$name" '$1 == "font" && substr($7, length($7) - length(n) + 1) == n { print $4 }' "$REPO/quickshell/fonts.txt")" ]] || return 1
+    done < <(grep '^curl ' "$MD/calls")
+}
+check "each ignoring ~/.curlrc, limited in time and to the font's own size (review finding)" curl_args_ok
+check "each journaled, and the cache refreshed" eval '[[ $(grep -cP "^intent\t[0-9]+\tfetch\t" "$r/journal.tsv") == "$NFONTS" ]] && called "^fc-cache"'
+check "the downloads aren't kept in the backup folder" eval '[[ ! -e $r/fonts ]] && ! grep -rqs "^font bytes" "$r/new" "$r/files"'
+inst --restore "$r" --yes
+expect "the run restores without them" 0 "Restored"
+check "removing the fonts, and the folders it made" eval '[[ ! -e $H/.local/share/fonts ]]'
 inst --yes --compositor hyprland
-check "a font file of yours is kept" eval '[[ $(cat "$H/.local/share/fonts/quickshell-themes/Anton-Regular.ttf") == mine ]]'
+rm "$F/Anton-Regular.ttf"
+: >"$MD/calls"
+inst --yes --compositor hyprland
+check "a later run fetches only what's missing" eval '[[ $CODE == 0 && $(grep -c "^curl " "$MD/calls") == 1 ]] && fonts_right'
+
+# One bad font among them all: none is installed, whatever's wrong with it.
+for how in fail partial wrong short long page; do
+    fresh
+    echo "Rubik%5Bwght%5D.ttf $how" >"$MD/curl-bad" # one of the last
+    inst --yes --compositor hyprland
+    r=$(last_run)
+    expect "one bad download ($how): it says so, and exits 1" 1 "No fonts were installed"
+    check "names the font ($how)" eval 'has "Rubik\[wght\]\.ttf"'
+    check "no font is installed, nor their folder made, nor a download kept ($how)" eval '[[ ! -e $H/.local/share/fonts && ! -e $r/fonts ]] && ! called "^fc-cache"'
+    check "the rest is set up, and the run is complete ($how)" eval '[[ -L $H/.config/quickshell && -f $H/.config/hypr/hyprland.lua ]] && [[ $(tail -n 1 "$r/journal.tsv") == complete ]]'
+done
+rm "$MD/curl-bad"
+inst --yes --compositor hyprland
+expect "run again, it installs the fonts" 0 "To undo it"
+check "all of them" fonts_right
+inst --restore "$(last_run)" --yes
+expect "that run restores" 0 "Restored"
+inst --restore "$r" --yes
+expect "and so does the one whose fonts failed" 0 "Restored"
+fresh
+touch "$MD/curl-fails"
+inst --yes --compositor hyprland
+check "with no network at all, it stops at the first, and sets up the rest" eval '[[ $CODE == 1 && $(grep -c "^curl " "$MD/calls") == 1 && -L $H/.config/quickshell ]]'
+
+# Fonts of yours.
+fresh
+mkdir -p "$F" "$H/myfonts"
+printf 'mine\n' >"$F/Anton-Regular.ttf"
+printf 'linked\n' >"$H/myfonts/Cinzel.ttf"
+ln -s "$H/myfonts/Cinzel.ttf" "$F/Cinzel[wght].ttf"
+ln -s "$H/myfonts/nowhere.ttf" "$F/Michroma-Regular.ttf"
+printf 'another\n' >"$F/My Own.ttf"
+touch -d '2020-01-01' "$F/Anton-Regular.ttf" "$H/myfonts/Cinzel.ttf"
+m_a=$(meta "$F/Anton-Regular.ttf") m_c=$(meta "$H/myfonts/Cinzel.ttf")
+mine_kept() {
+    [[ $(cat "$F/Anton-Regular.ttf") == mine && $(meta "$F/Anton-Regular.ttf") == "$m_a" && $(cat "$F/My Own.ttf") == another ]] &&
+        [[ $(readlink "$F/Cinzel[wght].ttf") == "$H/myfonts/Cinzel.ttf" && $(cat "$H/myfonts/Cinzel.ttf") == linked && $(meta "$H/myfonts/Cinzel.ttf") == "$m_c" ]] &&
+        [[ $(readlink "$F/Michroma-Regular.ttf") == "$H/myfonts/nowhere.ttf" && ! -e $H/myfonts/nowhere.ttf ]]
+}
+echo "Rubik%5Bwght%5D.ttf wrong" >"$MD/curl-bad"
+inst --yes --compositor hyprland
+check "fonts of yours are kept when the download fails" eval '[[ $CODE == 1 && $(fonts_in) == 4 ]] && mine_kept'
+rm "$MD/curl-bad"
+inst --yes --compositor hyprland
+r=$(last_run)
+expect "with fonts of yours there, the others install" 0 "To undo it"
+check "yours kept, links and dangling ones too, never fetched" eval 'mine_kept && ! tail -n "$NFONTS" "$MD/calls" | grep -qE "Anton-Regular|Michroma-Regular"'
+check "and the plan names the ones that differ" eval 'has "kept in .*Cinzel\[wght\]\.ttf.*Anton-Regular\.ttf|kept in .*Anton-Regular\.ttf.*Cinzel\[wght\]\.ttf"'
+inst --restore "$r" --yes
+check "a restore keeps them too" eval '[[ $CODE == 0 && $(fonts_in) == 4 ]] && mine_kept'
+fresh
+mkdir -p "$H/.local/share" "$H/myfonts"
+ln -s "$H/myfonts" "$H/.local/share/fonts"
+inst --yes --compositor hyprland
+check "a symlinked fonts folder: nothing downloaded, nor written through it" eval '[[ $CODE == 0 && -z $(ls -A "$H/myfonts") ]] && ! called "^curl" && has "fonts is a symlink, so the $NFONTS missing fonts"'
+
+# Stopped part-way: E1's recovery, for fonts.
+for at in fonts:3 DOWNLOAD:fetched PLACE:intent PLACE:temp PLACE:placed; do
+    fresh
+    before=$(fp_all_r)
+    case $at in # those of a step, by its number
+        DOWNLOAD:*) STEP='download [0-9]+ fonts' at=$(step_of --yes --compositor hyprland):${at#*:} ;;
+        PLACE:*) STEP='install the font Cinzel' at=$(step_of --yes --compositor hyprland):${at#*:} ;;
+    esac
+    XENV="NIRVANA_TEST_INTERRUPT=$at" inst --yes --compositor hyprland
+    XENV=
+    r=$(last_run)
+    check "a run killed at $at is left unfinished" eval '[[ $CODE == 137 && $(tail -n 1 "$r/journal.tsv") != complete ]]'
+    inst --yes --compositor hyprland
+    expect "the next install won't go ahead ($at)" 1 "stopped part-way"
+    inst --restore "$r" --yes
+    expect "a restore resolves it ($at)" 0 "Restored|marked restored"
+    check "leaving no font behind, and the home as before ($at)" eval '[[ ! -e $H/.local/share/fonts ]] && unchanged fp_all_r'
+    inst --yes --compositor hyprland
+    check "then it installs whole ($at)" eval '[[ $CODE == 0 ]] && fonts_right'
+done
+# A download changed after it was checked.
+fresh
+STEP='install the font Cinzel' step=$(step_of --yes --compositor hyprland)
+stopped_at "$((step - 1)):prepared" 'printf "font bytes OF %s\n" "Cinzel%5Bwght%5D.ttf" >"$(last_run)/fonts/Cinzel[wght].ttf"' --yes --compositor hyprland
+expect "a download changed after its check isn't installed" 1 "Cinzel\[wght\]\.ttf has changed since it was checked"
+check "and the file isn't there" eval '[[ ! -e $F/Cinzel[wght].ttf ]]'
+inst --restore "$(last_run)" --yes
+expect "that run restores" 0 "Restored"
+# A journal as E1 wrote them, its fonts each fetched in a step of its own.
+fresh
+mkdir -p "$F"; chmod 755 "$H/.local"; mkdir -p "$BK"; chmod 700 "$STATE" "$BK"
+r=$BK/20261224T000000Z-abcdef; mkdir -m 700 "$r" "$r/files" "$r/moved" "$r/new"
+printf 'as fetched by E1\n' >"$F/Anton-Regular.ttf"; chmod 644 "$F/Anton-Regular.ttf"
+{
+    printf '#nirvana-shell-journal\t1\n#created\t2026-12-24T00:00:00Z\n#installer\tunknown\t%064d\n#source\t%s\n#home\t%s\n#options\t\n' 0 "$REPO/quickshell" "$H"
+    printf 'intent\t1\tfetch\t%s\tmissing\tfile:644:%s\t-\n' "$F/Anton-Regular.ttf" "$(sha256sum <"$F/Anton-Regular.ttf" | cut -d' ' -f1)"
+    printf 'done\t1\tok\nintent\t2\trun\t-\tfccache\t-\t-\ndone\t2\tok\ncomplete\n'
+} >"$r/journal.tsv"
+inst --restore "$r" --yes
+expect "a run E1 made restores" 0 "Restored"
+check "removing the font it fetched" eval '[[ ! -e $F/Anton-Regular.ttf ]]'
+
+echo "## The font manifest"
+FM() { fresh; sed -i "$1" "$REPO/quickshell/fonts.txt"; inst --dry-run --yes; expect "$2" 1 "fonts\.txt:[0-9]+: $3"; }
+FM 's/^\(source  google-fonts .*\)[0-9a-f]\{40\}$/\1main/' "a branch instead of a commit" "not a full commit SHA: main"
+FM 's/^\(source  google-fonts .*\)[0-9a-f]\{33\}$/\1/' "a short commit" "not a full commit SHA"
+FM 's|https://raw.githubusercontent.com/google/fonts|https://example.com/google/fonts|' "another host" "not a GitHub raw-file address"
+FM 's|https://raw.githubusercontent.com/google/fonts|http://raw.githubusercontent.com/google/fonts|' "plain http" "not a GitHub raw-file address"
+FM '/Anton-Regular/s/ [0-9a-f]\{64\} / abc /' "a bad checksum" "not a SHA-256: abc"
+FM '/Anton-Regular/s/ OFL-1.1 / Unknown /' "a licence it doesn't know" "unknown licence Unknown"
+FM '/Anton-Regular/s/ OFL-1.1 [0-9]* / OFL-1.1 0 /' "no size" "not a size: 0"
+FM '/Anton-Regular/s|ofl/anton/|ofl/../anton/|' "a path with .. in it" "not a plain path"
+FM '/Anton-Regular/s| - ofl| ../../evil.ttf ofl|' "a name with a folder in it" "not a plain .ttf name"
+FM '/Anton-Regular/s| Anton$||' "no family" "not a 'font SOURCE"
+FM '/Anton-Regular/s|^font google-fonts|font elsewhere|' "an unknown source" "unknown source elsewhere"
+FM '/Anton-Regular/{p}' "a font listed twice" "Anton-Regular.ttf is listed twice"
+FM '1i nonsense' "a line that's neither" "neither a source nor a font line"
+
+echo "## Extras"
 fresh
 inst --extras --yes --compositor hyprland
 check "--extras makes the venvs, journaled" eval '[[ -x $H/ani-env/bin/pip ]] && called "^pip install" && grep -qP "^intent\t[0-9]+\tvenv\t$H/ani-env\t" "$(last_run)/journal.tsv"'
@@ -552,7 +730,7 @@ bad_journal "sed -i 's|^#home\t.*|#home\t/home/someone|' \"\$r/journal.tsv\"" "a
 bad_journal "sed -i '0,/^intent/s/^intent\t[0-9]*/intent\t999/' \"\$r/journal.tsv\"" "steps out of order"
 bad_journal "sed -i 's/^done\t2\tok$/done\t2\tok\ndone\t2\tok/' \"\$r/journal.tsv\"" "a step finished twice"
 bad_journal "sed -i '0,/^intent/s/^intent\t\([0-9]*\)\t[a-z_]*/intent\t\1\tdelete_everything/' \"\$r/journal.tsv\"" "an unknown kind of step"
-bad_journal "sed -i '0,/^intent/s/\tmissing\t/\tfile:644:nothex\t/' \"\$r/journal.tsv\"" "a bad state"
+bad_journal "sed -i '0,/\tmissing\t/s/\tmissing\t/\tfile:644:nothex\t/' \"\$r/journal.tsv\"" "a bad state"
 bad_journal "printf 'rm -rf /\n' >>\"\$r/journal.tsv\"" "a line it doesn't know"
 : >"$r/journal.tsv"
 inst --restore "$r" --yes

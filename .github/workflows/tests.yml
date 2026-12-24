@@ -68,10 +68,17 @@ jobs:
       - name: Package check tests
         run: .github/scripts/check-packages.test.sh
 
+      # The font manifest, offline (the Fonts workflow downloads them), and
+      # that check's own tests, with a mock curl.
+      - name: Font manifest
+        run: |
+          .github/scripts/check-fonts.sh
+          .github/scripts/check-fonts.test.sh
+
   ubuntu:
     name: Tests (Ubuntu)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -144,7 +151,7 @@ jobs:
   arch:
     name: Tests and packages (Arch Linux)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     container:
       # Arch is rolling, so this follows the current image, and the first
       # step brings it fully up to date (a full upgrade, never a partial
