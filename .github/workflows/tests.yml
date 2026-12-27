@@ -18,9 +18,9 @@ name: Tests
 
 on:
   push:
-    branches: [development, main]
+    branches: [development, main, alpha-stabilization]
   pull_request:
-    branches: [development, main]
+    branches: [development, main, alpha-stabilization]
   workflow_dispatch:
 
 permissions:
@@ -208,9 +208,10 @@ jobs:
       - name: Packages in the official repositories and the AUR
         run: .github/scripts/check-packages.sh quickshell/dependencies.txt quickshell/install.sh
 
-  # The starter configs with the compositors installed: the Hyprland config
-  # run through the keybinds probe against Hyprland's own API stubs, niri's
-  # through `niri validate`, and every evaluated test case. Read-only.
+  # The starter configs (and the reference files) with the compositors
+  # installed: checked by Hyprland itself (--verify-config) and by `niri
+  # validate`, the Hyprland one also run through the keybinds probe against
+  # Hyprland's own API stubs, and every evaluated test case. Read-only.
   starters:
     name: Starter configs (Arch Linux)
     runs-on: ubuntu-24.04
@@ -238,10 +239,20 @@ jobs:
           Hyprland --version | head -n 1
           pacman -Ql hyprland | grep '/hl\.meta\.lua$' || echo "no Hyprland API stubs found"
 
+      # As an ordinary user: Hyprland refuses root, even only to check a
+      # config. From a copy that user can read.
       - name: Starter config tests, strict
-        env:
-          NIRVANA_STARTERS_STRICT: 1
-        run: bash quickshell/tests/starter-configs.sh
+        run: |
+          useradd --create-home nirvana-test
+          copy=$(mktemp -d)
+          tar --exclude=./.git -cf - . | tar -xf - -C "$copy"
+          chmod -R a+rX "$copy"
+          echo "COPY=$copy" >>"$GITHUB_ENV"
+          setpriv --reuid=nirvana-test --regid=nirvana-test --init-groups \
+              env -i PATH=/usr/bin HOME=/home/nirvana-test NIRVANA_STARTERS_STRICT=1 \
+              bash "$copy/quickshell/tests/starter-configs.sh"
 
       - name: Starter config test cases, evaluated ones included
-        run: bash quickshell/tests/starter-configs.test.sh
+        run: |
+          setpriv --reuid=nirvana-test --regid=nirvana-test --init-groups \
+              env -i PATH=/usr/bin HOME=/home/nirvana-test bash "$COPY/quickshell/tests/starter-configs.test.sh"

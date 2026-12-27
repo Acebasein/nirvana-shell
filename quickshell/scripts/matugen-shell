@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# matugen, for the shell's own colours:
+#
+#     matugen-shell image FILE [OPTIONS]      (matugen's own arguments)
+#
+# Always with the config the installer made for it,
+# ~/.config/nirvana-shell/matugen.toml, so a new wallpaper runs only the
+# shell's templates: yours, in ~/.config/matugen, are neither changed nor run.
+# If that file is missing this stops with an error, and matugen does if it
+# isn't valid; neither falls back to yours. To use yours, make the file a
+# symlink to it: see references/matugen.toml.
+conf=${XDG_CONFIG_HOME:-$HOME/.config}/nirvana-shell/matugen.toml
+if [[ ! -f $conf ]]; then
+    echo "matugen-shell: $conf is missing, so no colours are made (your own matugen config isn't used instead); run the installer again to create it" >&2
+    exit 1
+fi
+exec matugen --config "$conf" "$@"

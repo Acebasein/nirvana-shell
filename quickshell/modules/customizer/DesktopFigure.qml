@@ -131,7 +131,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: screen.bottom
         anchors.topMargin: 12
-        text: "Drag them about on the desktop itself; ALT+SHIFT+W styles them."
+        text: "Drag them about on the desktop itself; `qs ipc call widgets toggle` styles them."
         font.italic: true
         font.pixelSize: 12
         color: BookStyle.inkSoft

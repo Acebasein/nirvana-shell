@@ -268,6 +268,16 @@ expect() { # NAME CODE PATTERN
     if [[ $CODE == "$2" ]] && has "$3"; then ok "$1"; else fail "$1 (wanted exit $2 and /$3/)"; show; fi
 }
 no_forbidden() { ! called FORBIDDEN; }
+# A matugen config of the shell's own from before, with your notes in it: what
+# the installer still adds lines to, so the one the tests of changing an
+# existing file use.
+OWN=$H/.config/nirvana-shell/matugen.toml
+own_conf() { mkdir -p "${OWN%/*}"; printf '# mine\n' >"$OWN"; }
+# Everything in ~/.config that isn't the shell's own, whole.
+others() {
+    (cd "$H/.config" && find . \( -path ./quickshell -o -path ./nirvana-shell \) -prune -o ! -path . -printf '%p %y %i %m %s %T@ %l\n' | LC_ALL=C sort
+        find . \( -path ./quickshell -o -path ./nirvana-shell \) -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum)
+}
 Y=(--yes --compositor both)
 
 echo "## A new home"
@@ -282,8 +292,13 @@ expect "the install finishes" 0 "To undo it: .*--restore"
 check "the config is linked to the checkout" eval '[[ -L $H/.config/quickshell && $(readlink "$H/.config/quickshell") == "$REPO/quickshell" ]]'
 check "a new home gets the Hyprland starter" cmp -s "$REPO/dotfiles-defaults/hypr/hyprland.lua" "$H/.config/hypr/hyprland.lua"
 check "a new home gets the niri starter" cmp -s "$REPO/dotfiles-defaults/niri/config.kdl" "$H/.config/niri/config.kdl"
-check "the shell's key files are copied next to them" eval 'cmp -s "$REPO/hypr/quickshell.lua" "$H/.config/hypr/quickshell.lua" && cmp -s "$REPO/niri/quickshell.kdl" "$H/.config/niri/quickshell.kdl"'
-check "matugen's config gets [config] and both templates" eval 'grep -qx "\[config\]" "$H/.config/matugen/config.toml" && grep -qx "\[templates.quickshell\]" "$H/.config/matugen/config.toml" && grep -qx "\[templates.niri\]" "$H/.config/matugen/config.toml"'
+check "the files they load are copied next to them" eval 'cmp -s "$REPO/hypr/quickshell.lua" "$H/.config/hypr/quickshell.lua" && cmp -s "$REPO/niri/quickshell.kdl" "$H/.config/niri/quickshell.kdl"'
+check "the shell's own matugen config has [config] and both templates" eval 'grep -qx "\[config\]" "$OWN" && grep -qx "\[templates.quickshell\]" "$OWN" && grep -qx "\[templates.niri\]" "$OWN"'
+check "whose templates are there, writing to the shell's own folders only" eval '[[ $(sed -nE "s/^(in|out)put_path *= \"(.*)\"/\2/p" "$OWN" | tr "\n" " ") == "~/.config/quickshell/scripts/matugen/quickshell.json.hbs ~/.config/quickshell/colors/Colors.json ~/.config/nirvana-shell/templates/niri.kdl ~/.config/nirvana-shell/niri-colors.kdl " && -f $H/.config/quickshell/scripts/matugen/quickshell.json.hbs && -f $H/.config/nirvana-shell/templates/niri.kdl ]]'
+check "the niri starter takes in the wallpaper's colours from there" eval 'grep -qxF "include optional=true \"~/.config/nirvana-shell/niri-colors.kdl\"" "$H/.config/niri/quickshell.kdl"'
+check "nothing is made in ~/.config/matugen" eval '[[ ! -e $H/.config/matugen ]]'
+check "the notes drawer names the launcher's key, and no key that's commented out" eval '[[ $(grep -o "·.*\"" "$REPO/quickshell/ipc-commands.json") == "· SUPER+R\"" ]] && grep -B 1 "· SUPER+R\"" "$REPO/quickshell/ipc-commands.json" | grep -q "launcherWindow toggle"'
+check "the reference files are in the shell's folder" eval '[[ -f $H/.config/quickshell/references/README.md && -f $H/.config/quickshell/references/hyprland.lua && -f $H/.config/quickshell/references/niri.kdl ]] && has "references/README.md"'
 check "setwall is linked" eval '[[ $(readlink "$H/.local/bin/setwall") == "$H/.config/quickshell/scripts/setwall" ]]'
 check "state files are made from defaults/, lyrics.json private" eval '[[ -f $REPO/quickshell/barlayout.conf && $(stat -c %a "$REPO/quickshell/lyrics.json") == 600 ]]'
 check "every package installed already: no pacman install, no update check" eval '! called "^(sudo|checkupdates)" && no_forbidden'
@@ -324,9 +339,8 @@ expect "it installs around them" 0 "To undo it"
 check "an existing hyprland.lua keeps its bytes and metadata" eval 'cmp -s "$H/.config/hypr/hyprland.lua" "$W/saved-hyprland.lua" && [[ $(meta "$H/.config/hypr/hyprland.lua") == "$m_h" ]]'
 check "an existing config.kdl link is still the same link, to the same place" eval '[[ -L $H/.config/niri/config.kdl && $(readlink "$H/.config/niri/config.kdl") == "$H/elsewhere/config.kdl" && $(stat -c "%F %Y" "$H/.config/niri/config.kdl") == "$m_l" ]]'
 check "what it points to keeps its bytes and metadata" eval 'cmp -s "$H/elsewhere/config.kdl" "$W/saved-config.kdl" && [[ $(meta "$H/elsewhere/config.kdl") == "$m_t" ]]'
-check "the plan says what to do by hand for the linked config.kdl" eval 'has "config.kdl is a symlink or not a file, so it.s left alone; copy .*quickshell.kdl"'
-exp=$( { echo ./hyprland.lua; echo ./quickshell.lua; (cd "$REPO/dotfiles-defaults/hypr" && find . -type f ! -name hyprland.lua); } | LC_ALL=C sort)
-check "only the missing files are added beside them" eval '[[ $( (cd "$H/.config/hypr" && find . \( -type f -o -type l \)) | LC_ALL=C sort) == "$exp" ]]'
+check "the plan says so, how to start the shell, and where the optional keys are" eval 'has "Hyprland: ~/.config/hypr/hyprland.lua is there already \(a file\), so nothing in ~/.config/hypr is created or changed.*hl.exec_cmd\(.qs.\).*references/hyprland.lua" && has "niri: ~/.config/niri/config.kdl is there already \(a symlink to .*spawn-at-startup .qs.*references/niri.kdl"'
+check "nothing is added beside them" eval '[[ $(ls -A "$H/.config/hypr") == hyprland.lua && $(ls -A "$H/.config/niri") == config.kdl ]]'
 
 fresh
 mkdir -p "$H/.config/hypr"
@@ -335,26 +349,213 @@ touch -d '2020-01-01' "$H/.config/hypr/hyprland.conf"
 cp -p "$H/.config/hypr/hyprland.conf" "$W/saved.conf"; m_c=$(meta "$H/.config/hypr/hyprland.conf")
 inst --yes --compositor hyprland
 check "no hyprland.lua beside an existing hyprland.conf (it would hide it)" eval '[[ ! -e $H/.config/hypr/hyprland.lua && ! -L $H/.config/hypr/hyprland.lua ]]'
+check "nor anything else" eval '[[ $(ls -A "$H/.config/hypr") == hyprland.conf ]] && has "exec-once = qs"'
 check "the hyprland.conf keeps its bytes and metadata" eval 'cmp -s "$H/.config/hypr/hyprland.conf" "$W/saved.conf" && [[ $(meta "$H/.config/hypr/hyprland.conf") == "$m_c" ]]'
 check "nothing of niri's when niri isn't set up" eval '[[ ! -e $H/.config/niri ]]'
 fresh
 inst --yes --compositor niri
 check "nothing of Hyprland's when Hyprland isn't set up" eval '[[ ! -e $H/.config/hypr && -f $H/.config/niri/config.kdl ]]'
 
+echo "## Your own configs are never changed (patch A1)"
+# Everything another program may have there: compositor configs set up by an
+# earlier version (with its keys) and not, matugen, kitty, cava and rofi.
+others_world() {
+    mkdir -p "$H/.config"/{hypr,niri,matugen/templates,kitty,cava,rofi}
+    printf -- '-- mine\nrequire("quickshell")\n' >"$H/.config/hypr/hyprland.lua"
+    printf 'hl.bind("SUPER + R", hl.dsp.exec_cmd("qs ipc call launcherWindow toggle"))\n' >"$H/.config/hypr/quickshell.lua"
+    printf 'listener { }\n' >"$H/.config/hypr/hypridle.conf"
+    printf 'binds { }\ninclude "quickshell.kdl"\n' >"$H/.config/niri/config.kdl"
+    printf 'binds {\n    Mod+R { spawn "qs" "ipc" "call" "launcherWindow" "toggle"; }\n}\ninclude optional=true "colors.kdl"\n' >"$H/.config/niri/quickshell.kdl"
+    printf '[config]\n' >"$H/.config/matugen/config.toml"
+    printf 'mine\n' >"$H/.config/matugen/templates/quickshell.json.hbs"
+    printf 'font_size 12\n' >"$H/.config/kitty/kitty.conf"
+    find "$H/.config" -exec touch -h -d '2020-01-01' {} +
+}
+fresh; others_world; before=$(others)
+inst "${Y[@]}"
+expect "an install beside them" 0 "To undo it"
+check "changes none of them, nor adds to their folders" eval 'unchanged others'
+check "the plan says which key files are an earlier version's" eval 'has "hypr/quickshell.lua is from an earlier version and still binds the shell.s old keys" && has "niri/quickshell.kdl is from an earlier version"'
+check "and that your matugen config isn't run" eval 'has "matugen/config.toml is yours: the shell doesn.t change or run it"'
+check "nothing the shell's matugen writes is in a folder of yours" eval '[[ $(sed -nE "s/^output_path *= \"(.*)\"/\1/p" "$OWN" | grep -vE "^~/.config/(quickshell|nirvana-shell)/") == "" ]]'
+check "an earlier niri setup is told where its colours are now" eval 'has "niri/quickshell.kdl includes colors.kdl, which isn.t updated any more.*nirvana-shell/niri-colors.kdl"'
+inst "${Y[@]}"
+expect "a reinstall has nothing to do" 0 "Nothing to change"
+check "and changes none of them" eval 'unchanged others'
+printf '\n-- a newer version\n' >>"$REPO/hypr/quickshell.lua"; printf '\n// a newer version\n' >>"$REPO/niri/quickshell.kdl"
+printf '\n-- a newer version\n' >>"$REPO/dotfiles-defaults/hypr/hyprland.lua"
+inst "${Y[@]}"
+check "nor does an upgrade" eval '[[ $CODE == 0 ]] && unchanged others'
+fresh; others_world; before=$(others)
+inst "${Y[@]}"
+inst --restore "$(last_run)" --yes
+expect "a restore" 0 "Restored"
+check "leaves them alone too" eval 'unchanged others'
+fresh; others_world; before=$(others)
+inst "${Y[@]}" --copy
+check "nor does an install with --copy" eval '[[ $CODE == 0 ]] && unchanged others'
+# A starter you've changed is yours as well.
+fresh; inst "${Y[@]}"
+printf -- '-- my key\n' >>"$H/.config/hypr/hyprland.lua"; printf -- '-- my change\n' >>"$H/.config/hypr/quickshell.lua"
+printf '// my change\n' >>"$H/.config/niri/quickshell.kdl"; rm "$H/.config/hypr/xdph.conf"
+before=$(others)
+inst "${Y[@]}"
+check "a starter changed since keeps its changes, and what you removed stays removed" eval '[[ $CODE == 0 ]] && unchanged others'
+# Any one of a compositor's files is a config of yours.
+for f in hypr/hyprland.lua hypr/hyprland.conf hypr/quickshell.lua niri/config.kdl niri/quickshell.kdl; do
+    fresh; mkdir -p "$H/.config/${f%/*}"; printf 'mine\n' >"$H/.config/$f"
+    inst "${Y[@]}"
+    check "with only $f there, that folder gets nothing" eval '[[ $CODE == 0 && $(ls -A "$H/.config/${f%/*}") == "${f#*/}" && $(cat "$H/.config/$f") == mine ]]'
+    other=hypr/hyprland.lua; [[ $f == hypr/* ]] && other=niri/config.kdl
+    check "and the other compositor gets its starter" eval 'cmp -s "$H/.config/$other" "$REPO/dotfiles-defaults/$other"'
+done
+# So is anything else in the folder, even without a main config.
+for f in hypr/hypridle.conf hypr/colors.lua hypr/conf.d/keys.conf hypr/.hidden niri/colors.kdl niri/binds.kdl; do
+    d=${f%%/*}
+    fresh; mkdir -p "$H/.config/${f%/*}"; printf 'mine\n' >"$H/.config/$f"; before=$(others | grep "/$d")
+    inst "${Y[@]}"
+    check "a folder with only $f in it is taken for yours: it gets nothing, and the plan says why" eval '[[ $CODE == 0 && $(others | grep "/$d") == "$before" ]] && has "~/.config/$d has files already \(.*\) but no main config, so nothing in it is created or changed"'
+done
+fresh; mkdir -p "$H/.config/hypr"; ln -s "$H/nowhere" "$H/.config/hypr/themes"
+inst --yes --compositor hyprland
+check "a dangling link counts too" eval '[[ $CODE == 0 && $(ls -A "$H/.config/hypr") == themes ]]'
+fresh; mkdir -p "$H/.config/hypr" "$H/.config/niri"
+inst "${Y[@]}"
+check "an empty folder gets the starter" eval 'cmp -s "$H/.config/hypr/hyprland.lua" "$REPO/dotfiles-defaults/hypr/hyprland.lua" && cmp -s "$H/.config/niri/config.kdl" "$REPO/dotfiles-defaults/niri/config.kdl"'
+
+echo "## Starters are checked by their compositors (patch A1)"
+# Stand-ins that say what $MD/config-bad tells them to.
+C=$W/compositors
+mkdir "$C"
+cat >"$C/Hyprland" <<'EOF'
+#!/usr/bin/env bash
+printf 'Hyprland %s\n' "$*" >>"$MD/calls"
+printf '%s %s\n' "$(stat -c %a "$XDG_RUNTIME_DIR")" "$XDG_RUNTIME_DIR" >"$MD/runtime"
+[[ $1 == --verify-config && -d $XDG_RUNTIME_DIR ]] || exit 1
+printf '\n\n======== Config parsing result:\n\n'
+grep -qx hyprland "$MD/config-bad" 2>/dev/null && { echo "decoration:shadow:render_power: out of range"; exit 1; }
+echo "config ok"
+EOF
+cat >"$C/niri" <<'EOF'
+#!/usr/bin/env bash
+printf 'niri %s\n' "$*" >>"$MD/calls"
+[[ $1 == validate ]] || exit 1
+grep -qx niri "$MD/config-bad" 2>/dev/null && { echo "error: unexpected node" >&2; exit 1; }
+exit 0
+EOF
+chmod 755 "$C"/*
+PATH_T=$C:$M:$BASE
+fresh; before=$(fp_all_r)
+inst "${Y[@]}"
+expect "starters they accept: the install succeeds" 0 "Next steps"
+check "both were asked" eval 'called "^Hyprland --verify-config -c $H/.config/hypr/hyprland.lua" && called "^niri validate -c $H/.config/niri/config.kdl"'
+for c in hyprland niri; do
+    fresh; before=$(fp_all_r)
+    echo "$c" >"$MD/config-bad"
+    inst "${Y[@]}"
+    expect "a $c starter it refuses: the install fails" 1 "doesn.t accept ~/.config/.*, which the installer made"
+    check "with the reason, and how to undo it ($c)" eval 'has "out of range|unexpected node" && has "install.sh --restore $(last_run)" && ! has "Next steps"'
+    check "and says every run stops there until it passes ($c)" eval 'has "Until it passes, every run checks it"'
+    check "its journal is complete ($c)" eval '[[ $(tail -n 1 "$(last_run)/journal.tsv") == complete ]]'
+    r=$(last_run)
+    inst "${Y[@]}"
+    expect "a second run doesn't take it for a config of yours: it fails too ($c)" 1 "doesn.t accept"
+    check "having changed nothing, and names the run to undo ($c)" eval 'has "Nothing to change" && has "install.sh --restore $r$" && ! has "Next steps"'
+    other=niri; [[ $c == niri ]] && other=hyprland
+    inst --yes --compositor "$other"
+    expect "so does one for the other compositor ($c)" 1 "doesn.t accept"
+    inst --yes --compositor both --no-hypr --no-niri
+    expect "and one that leaves both alone ($c)" 1 "doesn.t accept"
+    inst --dry-run "${Y[@]}"
+    expect "a dry run says so ($c)" 0 "the $c starter from an earlier run hasn.t passed"
+    inst --restore "$r" --yes
+    expect "and it restores ($c)" 0 "Restored"
+    check "to just as before ($c)" eval 'unchanged fp_all_r'
+    rm "$MD/config-bad"
+    inst "${Y[@]}"
+    expect "after which nothing stops the next install ($c)" 0 "Next steps"
+done
+fresh; echo hyprland >"$MD/config-bad"; inst --yes --compositor hyprland; rm "$MD/config-bad"
+inst --yes --compositor hyprland
+expect "one corrected since passes on the next run" 0 "Hyprland accepts"
+: >"$MD/calls"; inst --yes --compositor hyprland
+check "and isn't checked again after that" eval '[[ $CODE == 0 ]] && ! called "^Hyprland "'
+fresh; echo hyprland >"$MD/config-bad"; inst --yes --compositor hyprland; mv "$H/.config/hypr" "$H/hypr.old"
+inst --yes --compositor niri
+expect "one moved away isn't asked about any more" 0 "Next steps"
+# Hyprland's check has a runtime folder of its own: no login session needed.
+fresh; inst --yes --compositor hyprland
+expect "it's checked without a login session" 0 "Hyprland accepts"
+check "in a private runtime folder, removed afterwards" eval 'read -r m d <"$MD/runtime"; [[ $m == 700 && ! -e $d ]]'
+mkdir -m 700 "$W/session"
+fresh; XENV="XDG_RUNTIME_DIR=$W/session" inst --yes --compositor hyprland; XENV=
+check "and not in the session's, with one" eval '[[ $CODE == 0 ]] && ! grep -q "$W/session" "$MD/runtime"'
+# Couldn't be checked: said, remembered, and checked as soon as it can be.
+fresh; echo hyprland >"$MD/config-bad"; PATH_T=$M:$BASE
+inst --yes --no-deps --compositor hyprland
+expect "with Hyprland not there to check it, that's said" 0 "Not checked yet: the starter config for Hyprland"
+inst --yes --no-deps --compositor hyprland
+expect "and said again by the next run" 0 "Not checked yet: the starter config for Hyprland"
+PATH_T=$C:$M:$BASE
+inst --yes --no-deps --compositor hyprland
+expect "which checks it once Hyprland is there, and fails if it's refused" 1 "Hyprland doesn.t accept"
+# Stopped after the last step, before the check.
+fresh; echo niri >"$MD/config-bad"
+XENV="NIRVANA_TEST_INTERRUPT=check:start" inst --yes --compositor niri; XENV=
+check "a run killed before the check has a complete journal" eval '[[ $CODE != 0 && $(tail -n 1 "$(last_run)/journal.tsv") == complete ]]'
+inst --yes --compositor niri
+expect "and the next run makes the check" 1 "niri doesn.t accept"
+fresh; others_world; printf 'hyprland\nniri\n' >"$MD/config-bad"; before=$(others)
+inst "${Y[@]}"
+expect "configs of yours aren't checked, so their own errors don't fail the install" 0 "Next steps"
+check "nor are they changed" eval '! called "^(Hyprland|niri) " && unchanged others'
+PATH_T=$M:$BASE
+
+echo "## The shell's matugen runs with its own config, never yours (patch A1)"
+cat >"$C/matugen" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$MD/matugen"
+# As matugen does: the config it's given must have a [config] table.
+[[ $1 != --config ]] || grep -qx '\[config\]' "$2"
+EOF
+chmod 755 "$C/matugen"
+fresh; others_world; inst "${Y[@]}"
+printf 'png\n' >"$H/w.png"
+apply() { CODE=0; : >"$MD/matugen"; OUT=$(env -i HOME="$H" PATH="$C:/usr/bin:/bin" MD="$MD" bash "$H/.config/quickshell/scripts/wallpaper-apply" "$H/w.png" 2>&1) || CODE=$?; }
+previews() { : >"$MD/matugen"; (cd "$H" && env -i HOME="$H" PATH="$C:/usr/bin:/bin" MD="$MD" "$PY" "$H/.config/quickshell/scripts/wallpaper-palettes.py" "$H" w.png </dev/null >/dev/null 2>&1); }
+apply
+check "a new wallpaper runs the shell's templates, not yours" eval '[[ $CODE == 0 && $(cat "$MD/matugen") == "--config $OWN image $H/w.png "* ]]'
+previews
+check "so do the picker's previews" eval '[[ $(tail -n 1 "$MD/matugen") == "--config $OWN image "*--dry-run* ]]'
+mv "$OWN" "$OWN.off"; apply
+expect "without it a new wallpaper's colours fail, saying why" 1 "matugen-shell: .*nirvana-shell/matugen.toml is missing"
+check "and matugen isn't run at all, so not with yours" eval '[[ ! -s $MD/matugen ]]'
+previews
+check "nor for the previews" eval '[[ ! -s $MD/matugen ]]'
+ln -s "$H/nowhere.toml" "$OWN"; apply
+check "nor with a link to a missing file there" eval '[[ $CODE == 1 && ! -s $MD/matugen ]]'
+rm "$OWN"; printf 'not toml [\n' >"$OWN"; apply
+check "one that isn't valid fails: yours isn't used instead" eval '[[ $CODE == 1 && $(cat "$MD/matugen") == "--config $OWN image "* ]]'
+rm "$OWN"; inst "${Y[@]}"; apply
+check "the installer makes a missing one again" eval '[[ $CODE == 0 && $(cat "$MD/matugen") == "--config $OWN image "* ]]'
+rm "$OWN"
+none=$(grep -rnE '(^|[^-./[:alnum:]_])matugen"?,? +"?image' "$ROOT/quickshell" --include='*.qml' --include='*.py' --include='*.sh' --include='wallpaper-*' --include=setwall | grep -vE '/(packaging|tests)/|:[0-9]+: *(//|#)' || true)
+check "nothing in the shell runs matugen past that script" eval '[[ -z $none ]]'
+ln -s "$H/.config/matugen/config.toml" "$OWN"; apply
+check "a link there to your own config is used" eval '[[ $(cat "$MD/matugen") == "--config $OWN image "* ]]'
+before=$(others); inst "${Y[@]}"
+check "and the installer leaves the link, and your config, alone" eval '[[ $CODE == 0 && $(readlink "$OWN") == "$H/.config/matugen/config.toml" ]] && unchanged others && has "use the matugen config you linked"'
+
 echo "## Existing files are changed only with a backup"
 fresh
-mkdir -p "$H/.config/hypr" "$H/.config/matugen"
-printf -- '-- mine\n' >"$H/.config/hypr/hyprland.lua"
-printf 'old\n' >"$H/.config/hypr/quickshell.lua"
-printf '[config]\n' >"$H/.config/matugen/config.toml"
-chmod 640 "$H/.config/hypr/hyprland.lua"
-cp -p "$H/.config/hypr/hyprland.lua" "$W/orig-hyprland.lua"
+own_conf
+printf '[config]\n' >>"$OWN"
+chmod 640 "$OWN"
+cp -p "$OWN" "$W/orig-own"
 inst --yes --compositor hyprland
 r=$(last_run)
-check "require(\"quickshell\") is added to hyprland.lua, once, mode kept" eval '[[ $(grep -c "require(\"quickshell\")" "$H/.config/hypr/hyprland.lua") == 1 && $(stat -c %a "$H/.config/hypr/hyprland.lua") == 640 ]]'
-check "the original is in the backup, byte for byte, mode and time kept" eval 'f=$(grep -P "^intent\t[0-9]+\tappend\t$H/.config/hypr/hyprland.lua\t" "$r/journal.tsv" | cut -f7); cmp -s "$r/$f" "$W/orig-hyprland.lua" && [[ $(stat -c "%a %s %Y" "$r/$f") == "$(stat -c "%a %s %Y" "$W/orig-hyprland.lua")" ]]'
-check "a different quickshell.lua is replaced, its old one kept in the backup" eval 'cmp -s "$REPO/hypr/quickshell.lua" "$H/.config/hypr/quickshell.lua" && grep -qP "^intent\t[0-9]+\treplace\t$H/.config/hypr/quickshell.lua\t" "$r/journal.tsv"'
-check "matugen's config gets only the template, [config] being there" eval '[[ $(grep -c "^\[config\]" "$H/.config/matugen/config.toml") == 1 ]] && grep -q "templates.quickshell" "$H/.config/matugen/config.toml"'
+check "the shell's own matugen config gets only the template, mode kept" eval '[[ $(head -n 1 "$OWN") == "# mine" && $(grep -c "^\[config\]" "$OWN") == 1 && $(grep -c "^\[templates.quickshell\]" "$OWN") == 1 && $(stat -c %a "$OWN") == 640 ]]'
+check "the original is in the backup, byte for byte, mode and time kept" eval 'f=$(grep -P "^intent\t[0-9]+\tappend\t$OWN\t" "$r/journal.tsv" | cut -f7); cmp -s "$r/$f" "$W/orig-own" && [[ $(stat -c "%a %s %Y" "$r/$f") == "$(stat -c "%a %s %Y" "$W/orig-own")" ]]'
 check "no leftover temporary files" eval '[[ -z $(find "$H" -name ".*.nirvana-*" -print -quit) ]]'
 check "every step journaled before and after" eval '[[ $(grep -c "^intent" "$r/journal.tsv") == $(grep -c "^done" "$r/journal.tsv") ]]'
 
@@ -366,13 +567,17 @@ ln -s "$H/dots/hypr" "$H/.config/hypr"
 before_dots=$( (cd "$H/dots" && find . -printf '%p %y %m %s %T@\n' | sort; find . -type f -exec sha256sum {} +) )
 inst --yes --compositor hyprland
 check "nothing is written into a symlinked ~/.config/hypr" eval '[[ $( (cd "$H/dots" && find . -printf "%p %y %m %s %T@\n" | sort; find . -type f -exec sha256sum {} +) ) == "$before_dots" ]]'
-check "the plan says so, with what to do by hand" eval 'has "\.config/hypr is a symlink"'
+check "the plan says so, with where the optional keys are" eval 'has "nothing in ~/.config/hypr is created or changed.*references/hyprland.lua"'
+fresh
+mkdir -p "$H/dots/hypr" "$H/.config"; ln -s "$H/dots/hypr" "$H/.config/hypr"
+inst --yes --compositor hyprland
+check "nor into one with no config in it" eval '[[ $CODE == 0 && -z $(ls -A "$H/dots/hypr") ]] && has "\.config/hypr is a symlink, so nothing in"'
 fresh
 mkdir -p "$H/.config/hypr"
 ln -s "$H/nowhere/hyprland.lua" "$H/.config/hypr/hyprland.lua"
 inst --yes --compositor hyprland
 check "a dangling hyprland.lua link stays as it is, and nothing appears where it points" eval '[[ -L $H/.config/hypr/hyprland.lua && $(readlink "$H/.config/hypr/hyprland.lua") == "$H/nowhere/hyprland.lua" && ! -e $H/nowhere ]]'
-check "and the plan says so" eval 'has "hyprland.lua is a symlink to a missing file"'
+check "and the plan says so" eval 'has "hyprland.lua is there already \(a symlink to .*, which is missing\)"'
 fresh
 mkdir -p "$H/.local/bin"
 printf 'mine\n' >"$H/.local/bin/setwall"
@@ -388,7 +593,7 @@ mkdir -p "$H/.config/matugen" "$H/dots"
 printf '[config]\n' >"$H/dots/config.toml"
 ln -s "$H/dots/config.toml" "$H/.config/matugen/config.toml"
 inst --yes --compositor hyprland
-check "a symlinked matugen config.toml is left alone, with the lines to add" eval '[[ $(cat "$H/dots/config.toml") == "[config]" ]] && has "config.toml is a symlink or not a file, so it.s left alone; add these to it yourself"'
+check "a symlinked matugen config.toml is left alone" eval '[[ $(cat "$H/dots/config.toml") == "[config]" && -L $H/.config/matugen/config.toml ]]'
 
 fresh
 mkdir -p "$H/dots-config"
@@ -657,10 +862,9 @@ inst --restore "$(last_run)" --yes
 expect "a whole install, restored" 0 "Restored"
 check "leaves the home as before, the checkout's state files and IPC list removed too" eval 'unchanged fp_all_r'
 fresh
-mkdir -p "$H/.config/hypr" "$H/.config/quickshell"
-printf -- '-- mine\n' >"$H/.config/hypr/hyprland.lua"
+own_conf; mkdir -p "$H/.config/quickshell"
 printf 'old shell\n' >"$H/.config/quickshell/shell.qml"
-touch -d '2020-01-01' "$H/.config/hypr/hyprland.lua"
+touch -d '2020-01-01' "$OWN"
 before=$(fp_r)
 inst --yes --replace-existing --compositor hyprland
 r=$(last_run)
@@ -704,8 +908,7 @@ inst --restore "$r" --yes
 expect "with the change undone, the copy is removed and the old config put back" 0 "Restored"
 check "the old config is back, alone" eval '[[ -d $H/.config/quickshell && ! -L $H/.config/quickshell && $(ls -A "$H/.config/quickshell") == a && $(cat "$H/.config/quickshell/a") == old ]]'
 fresh
-printf -- '-- mine\n' >"$W/h.lua"
-mkdir -p "$H/.config/hypr"; cp "$W/h.lua" "$H/.config/hypr/hyprland.lua"
+own_conf
 inst --yes --compositor hyprland
 r=$(last_run)
 f=$(awk -F'\t' '$1 == "intent" && $3 == "append" { print $7 }' "$r/journal.tsv")
@@ -717,7 +920,7 @@ inst --restore "$r" --yes
 expect "a missing backup stops it" 1 "is missing"
 
 fresh
-mkdir -p "$H/.config/hypr"; printf -- '-- mine\n' >"$H/.config/hypr/hyprland.lua"
+own_conf
 inst --yes --compositor hyprland
 r=$(last_run)
 cp "$r/journal.tsv" "$W/j"
@@ -755,12 +958,72 @@ inst --restore "$r" --yes
 expect "a backup folder others can read isn't trusted" 1 "isn.t private to you"
 chmod 700 "$r"
 
+echo "## Backups made by patch E2's installer (patch A1)"
+# A run of it, kept in fixtures/e2-run, put into the mock home: it appended to
+# hyprland.lua, config.kdl and matugen's config, and replaced quickshell.lua
+# and quickshell.kdl, which this installer never does.
+E2=$ROOT/quickshell/tests/fixtures/e2-run
+e2_world() {
+    local f
+    fresh
+    (cd "$E2/after" && find . -type f -print0) | while IFS= read -r -d '' f; do install -Dm644 "$E2/after/$f" "$H/$f"; done
+    r=$H/.local/state/nirvana-shell/backups/20250101T000000Z-e2runs
+    mkdir -p "$H/.local/state/nirvana-shell"; chmod 700 "$H/.local/state/nirvana-shell"
+    mkdir -m 700 "${r%/*}" "$r" "$r/files"
+    for f in "$E2/files"/*; do install -m 644 "$f" "$r/files/"; done
+    sed "s|@HOME@|$H|g" "$E2/journal.tsv" >"$r/journal.tsv"
+}
+# Every file the run changed is as in its backup, and what it created is gone.
+e2_undone() {
+    local id type path b
+    while IFS=$'\t' read -r _ id type path _ _ b; do
+        if [[ $b == files/* ]]; then cmp -s "$path" "$E2/$b" || { echo "     $path ($type)"; return 1; }
+        elif [[ -e $path ]]; then echo "     $path is still there"; return 1; fi
+    done < <(grep '^intent' "$r/journal.tsv")
+}
+check "it has append and replace steps" eval '[[ $(awk -F"\t" "\$1 == \"intent\" { print \$3 }" "$E2/journal.tsv" | sort | uniq -c | tr -s " \n" " ") == " 3 append 2 copy 1 dir 1 generate 2 replace 1 replace_text " ]]'
+e2_world
+inst --restore "$r" --dry-run
+expect "a dry run of restoring it" 0 "put back ~/.config/hypr/hyprland.lua"
+inst --restore "$r" --yes
+expect "it restores" 0 "Restored"
+check "every appended and replaced file is as before that run, and what it created is gone" e2_undone
+check "and it's marked restored" eval '[[ -e $r/restored ]]'
+# (Its kitty, cava and rofi files aren't in the fixture, so those are made.)
+configs() { others | grep -E '[ /](hypr|niri|matugen)(/| )'; }
+e2_world; before=$(configs); e2=$r
+inst "${Y[@]}"
+check "an install over that setup changes none of its configs" eval '[[ $CODE == 0 && -n $before ]] && unchanged configs'
+inst --restore "$(last_run)" --yes
+expect "that install restores" 0 "Restored"
+r=$e2; inst --restore "$r" --yes
+expect "and then E2's" 0 "Restored"
+check "to how it was before both" e2_undone
+for f in .config/hypr/hyprland.lua .config/hypr/quickshell.lua; do
+    e2_world; echo '-- mine since' >>"$H/$f"; before=$(others)
+    inst --restore "$r" --yes
+    expect "with $f changed since, it stops" 1 "$f has changed since this run changed it"
+    check "having changed nothing ($f)" eval 'unchanged others'
+done
+for id in 3 4; do
+    e2_world; echo x >>"$r/files/$id"; before=$(others)
+    inst --restore "$r" --yes
+    expect "with a damaged backup (step $id), it stops" 1 "files/$id has changed since it was made"
+    check "having changed nothing (step $id)" eval 'unchanged others'
+done
+# Stopped after renaming step 4's file, before saying so.
+e2_world; sed -i '/^done\t4\t/,$d' "$r/journal.tsv"; rm "$r"/files/{5,6,8,9,10} "$H/.config/matugen/templates/niri.kdl"
+inst "${Y[@]}"
+expect "an unfinished run of it stops an install" 1 "an earlier run stopped part-way"
+inst --restore "$r" --yes
+expect "and restores" 0 "Restored"
+check "what it had done, and only that" eval 'e2_undone && cmp -s "$H/.config/niri/config.kdl" "$E2/after/.config/niri/config.kdl"'
+
 echo "## Interruptions"
 fresh
-mkdir -p "$H/.config/hypr"
-printf -- '-- mine\n' >"$H/.config/hypr/hyprland.lua"
+own_conf
 before=$(fp_r)
-XENV="NIRVANA_TEST_INTERRUPT=$( (cd "$H" && env -i HOME="$H" PATH="$PATH_T" MD="$MD" bash "$INST" --dry-run --yes --compositor hyprland 2>&1) | grep -nE '^ +[0-9]+\. add require' | sed -E 's/.* ([0-9]+)\. .*/\1/'):intent" inst --yes --compositor hyprland
+XENV="NIRVANA_TEST_INTERRUPT=$(STEP='add the shell.s templates' step_of --yes --compositor hyprland):intent" inst --yes --compositor hyprland
 XENV=
 check "a run killed after journaling a change, before making it" eval '[[ $CODE == 137 ]]'
 r=$(last_run)
@@ -774,20 +1037,18 @@ inst --yes --compositor hyprland
 expect "and then installs again" 0 "To undo it"
 
 fresh
-mkdir -p "$H/.config/hypr"
-printf -- '-- mine\n' >"$H/.config/hypr/hyprland.lua"
+own_conf
 before=$(fp_r)
-step=$( (cd "$H" && env -i HOME="$H" PATH="$PATH_T" MD="$MD" bash "$INST" --dry-run --yes --compositor hyprland 2>&1) | grep -nE '^ +[0-9]+\. add require' | sed -E 's/.* ([0-9]+)\. .*/\1/')
+step=$(STEP='add the shell.s templates' step_of --yes --compositor hyprland)
 XENV="NIRVANA_TEST_INTERRUPT=$step:placed" inst --yes --compositor hyprland
 XENV=
-check "a run killed after making a change, before journaling it done" eval '[[ $CODE == 137 ]] && grep -q "require(\"quickshell\")" "$H/.config/hypr/hyprland.lua"'
+check "a run killed after making a change, before journaling it done" eval '[[ $CODE == 137 ]] && grep -q "templates.quickshell" "$OWN"'
 inst --restore "$(last_run)" --yes
 expect "restores too" 0 "Restored"
 check "to just as before" eval 'unchanged fp_r'
 
 fresh
-mkdir -p "$H/.config/hypr"
-printf -- '-- mine\n' >"$H/.config/hypr/hyprland.lua"
+own_conf
 XENV="NIRVANA_TEST_INTERRUPT=1:intent" inst --yes --compositor hyprland
 XENV=
 check "a run killed at its first step, before changing anything" eval '[[ $CODE == 137 ]]'
@@ -802,18 +1063,17 @@ expect "so the next install goes ahead" 0 "To undo it"
 
 echo "## Backups that can't be made"
 fresh
-mkdir -p "$H/.config/hypr"
-printf -- '-- mine\n' >"$H/.config/hypr/hyprland.lua"
+own_conf
 before=$(fp_ns)
 XENV="NIRVANA_TEST_FAIL=backupdir:0" inst --yes --compositor hyprland
 XENV=
 expect "no backup folder: it stops" 1 "couldn.t create a backup folder"
 check "before changing anything" eval 'unchanged fp_ns'
-step=$( (cd "$H" && env -i HOME="$H" PATH="$PATH_T" MD="$MD" bash "$INST" --dry-run --yes --compositor hyprland 2>&1) | grep -nE '^ +[0-9]+\. add require' | sed -E 's/.* ([0-9]+)\. .*/\1/')
+step=$(STEP='add the shell.s templates' step_of --yes --compositor hyprland)
 XENV="NIRVANA_TEST_FAIL=backup:$step" inst --yes --compositor hyprland
 XENV=
-expect "a backup copy that fails stops it" 1 "couldn.t back up .*hyprland.lua; stopped before changing it"
-check "with hyprland.lua unchanged" eval '[[ $(cat "$H/.config/hypr/hyprland.lua") == "-- mine" ]]'
+expect "a backup copy that fails stops it" 1 "couldn.t back up .*matugen.toml; stopped before changing it"
+check "with matugen.toml unchanged" eval '[[ $(cat "$OWN") == "# mine" ]]'
 inst --restore "$(last_run)" --yes
 expect "and what it did before is restorable" 0 "Restored"
 fresh
@@ -861,74 +1121,74 @@ echo "## Changes made while it waits for you (review findings)"
 # Restore: a folder on the way (yours, from before the install) replaced by
 # a symlink to a copy of it.
 fresh
-mkdir -p "$H/.config/hypr"; printf -- '-- mine\n' >"$H/.config/hypr/hyprland.lua"
+own_conf
 inst --yes --compositor hyprland
 r=$(last_run)
-cp -a "$H/.config/hypr" "$H/other-hypr"; rm -rf "$H/.config/hypr"; ln -s "$H/other-hypr" "$H/.config/hypr"
-saved=$( (cd "$H/other-hypr" && find . -printf '%p %y %s %T@\n' | sort; find . -type f -exec sha256sum {} +) )
+cp -a "$H/.config/nirvana-shell" "$H/other-own"; rm -rf "$H/.config/nirvana-shell"; ln -s "$H/other-own" "$H/.config/nirvana-shell"
+saved=$( (cd "$H/other-own" && find . -printf '%p %y %s %T@\n' | sort; find . -type f -exec sha256sum {} +) )
 inst --restore "$r" --dry-run
-expect "restore planning sees a symlinked folder on the way" 1 "\.config/hypr is a symlink, so .* can't be restored safely"
+expect "restore planning sees a symlinked folder on the way" 1 "\.config/nirvana-shell is a symlink, so .* can't be restored safely"
 inst --restore "$r" --yes
-expect "and won't restore through it" 1 "\.config/hypr is a symlink"
-check "what the symlink points to is untouched" eval '[[ $( (cd "$H/other-hypr" && find . -printf "%p %y %s %T@\n" | sort; find . -type f -exec sha256sum {} +) ) == "$saved" ]]'
+expect "and won't restore through it" 1 "\.config/nirvana-shell is a symlink"
+check "what the symlink points to is untouched" eval '[[ $( (cd "$H/other-own" && find . -printf "%p %y %s %T@\n" | sort; find . -type f -exec sha256sum {} +) ) == "$saved" ]]'
 # The same, made while the restore waits for its yes.
 fresh
-mkdir -p "$H/.config/hypr"; printf -- '-- mine\n' >"$H/.config/hypr/hyprland.lua"
+own_conf
 inst --yes --compositor hyprland
 r=$(last_run)
-paused "This puts files back only" 'cp -a "$H/.config/hypr" "$H/other-hypr"; rm -rf "$H/.config/hypr"; ln -s "$H/other-hypr" "$H/.config/hypr"' --restore "$r"
+paused "This puts files back only" 'cp -a "$H/.config/nirvana-shell" "$H/other-own"; rm -rf "$H/.config/nirvana-shell"; ln -s "$H/other-own" "$H/.config/nirvana-shell"' --restore "$r"
 expect "a folder replaced by a symlink after the restore's yes stops it" 1 "is a symlink, so .* isn't changed; stopped"
-check "with what it points to untouched" eval '[[ -f $H/other-hypr/hyprland.lua && -f $H/other-hypr/quickshell.lua ]]'
+check "with what it points to untouched" eval 'grep -q "templates.quickshell" "$H/other-own/matugen.toml"'
 # Restore: an edit made while it waits for its yes.
 fresh
-mkdir -p "$H/.config/hypr"; printf -- '-- mine\n' >"$H/.config/hypr/hyprland.lua"
+own_conf
 inst --yes --compositor hyprland
 r=$(last_run)
-paused "This puts files back only" 'printf -- "-- my new edit\n" >>"$H/.config/hypr/hyprland.lua"' --restore "$r"
-expect "an edit made while the restore waits stops it" 1 "hyprland.lua changed while restoring, so it isn.t changed"
-check "and the edit is kept" eval 'grep -q "my new edit" "$H/.config/hypr/hyprland.lua"'
+paused "This puts files back only" 'printf -- "-- my new edit\n" >>"$OWN"' --restore "$r"
+expect "an edit made while the restore waits stops it" 1 "matugen.toml changed while restoring, so it isn.t changed"
+check "and the edit is kept" eval 'grep -q "my new edit" "$OWN"'
 # Install: a folder replaced by a symlink after the plan was agreed.
 fresh
-mkdir -p "$H/.config/hypr"; printf -- '-- mine\n' >"$H/.config/hypr/hyprland.lua"
-paused "undoes them\." 'cp -a "$H/.config/hypr" "$H/other-hypr"; rm -rf "$H/.config/hypr"; ln -s "$H/other-hypr" "$H/.config/hypr"' --compositor hyprland --github ""
-expect "an install stops at a folder made a symlink after its plan" 1 "\.config/hypr is a symlink, so .* isn.t changed; stopped"
-check "writing nothing through it" eval '[[ $(cat "$H/other-hypr/hyprland.lua") == "-- mine" && ! -e $H/other-hypr/quickshell.lua ]]'
+own_conf
+paused "undoes them\." 'cp -a "$H/.config/nirvana-shell" "$H/other-own"; rm -rf "$H/.config/nirvana-shell"; ln -s "$H/other-own" "$H/.config/nirvana-shell"' --compositor hyprland --github ""
+expect "an install stops at a folder made a symlink after its plan" 1 "\.config/nirvana-shell is a symlink, so .* isn.t changed; stopped"
+check "writing nothing through it" eval '[[ $(cat "$H/other-own/matugen.toml") == "# mine" && $(ls -A "$H/other-own") == matugen.toml ]]'
 
 echo "## Temporary files (review findings, v1.2)"
 # A symlink where v1.1 would have put a restore's temporary file, pointing
 # outside the home: never written through.
 fresh
-mkdir -p "$H/.config/hypr"; printf -- '-- mine\n' >"$H/.config/hypr/hyprland.lua"
+own_conf
 inst --yes --compositor hyprland
 r=$(last_run); rid=${r##*/}
 sid=$(awk -F'\t' '$1 == "intent" && $3 == "append" { print $2 }' "$r/journal.tsv")
 printf 'precious\n' >"$W/outside-file"
-ln -s "$W/outside-file" "$H/.config/hypr/.hyprland.lua.nirvana-$rid-restore-$sid"
+ln -s "$W/outside-file" "$H/.config/nirvana-shell/.matugen.toml.nirvana-$rid-restore-$sid"
 inst --restore "$r" --yes
 expect "a restore with a symlink at a predictable temporary name" 0 "Restored"
 check "writes nothing through it: the file outside the home is untouched" eval '[[ $(cat "$W/outside-file") == precious ]]'
-check "and leaves the symlink, not its own, alone" eval '[[ -L $H/.config/hypr/.hyprland.lua.nirvana-$rid-restore-$sid ]]'
-check "having put hyprland.lua back" eval '[[ $(cat "$H/.config/hypr/hyprland.lua") == "-- mine" ]]'
+check "and leaves the symlink, not its own, alone" eval '[[ -L $H/.config/nirvana-shell/.matugen.toml.nirvana-$rid-restore-$sid ]]'
+check "having put matugen.toml back" eval '[[ $(cat "$OWN") == "# mine" ]]'
 # Files named like temporary files, but not the run's: never removed.
 fresh
-mkdir -p "$H/.config/hypr"; printf -- '-- mine\n' >"$H/.config/hypr/hyprland.lua"
+own_conf
 inst --yes --compositor hyprland
 r=$(last_run); rid=${r##*/}
 sid=$(awk -F'\t' '$1 == "intent" && $3 == "append" { print $2 }' "$r/journal.tsv")
-printf 'mine\n' >"$H/.config/hypr/.hyprland.lua.nirvana-$rid-$sid"
-printf 'mine too\n' >"$H/.config/hypr/.hyprland.lua.nirvana-ABCDEFGH"
+printf 'mine\n' >"$H/.config/nirvana-shell/.matugen.toml.nirvana-$rid-$sid"
+printf 'mine too\n' >"$H/.config/nirvana-shell/.matugen.toml.nirvana-ABCDEFGH"
 inst --restore "$r" --yes
 expect "a restore beside files named like temporary ones" 0 "Restored"
-check "leaves them: they aren't in the journal" eval '[[ $(cat "$H/.config/hypr/.hyprland.lua.nirvana-$rid-$sid") == mine && $(cat "$H/.config/hypr/.hyprland.lua.nirvana-ABCDEFGH") == "mine too" ]]'
+check "leaves them: they aren't in the journal" eval '[[ $(cat "$H/.config/nirvana-shell/.matugen.toml.nirvana-$rid-$sid") == mine && $(cat "$H/.config/nirvana-shell/.matugen.toml.nirvana-ABCDEFGH") == "mine too" ]]'
 # A run stopped with a filled temporary file: restore removes it, if it's
 # as journaled; if it's changed since, it's a conflict, left alone.
 fresh
-mkdir -p "$H/.config/hypr"; printf -- '-- mine\n' >"$H/.config/hypr/hyprland.lua"
-STEP='add require' step=$(step_of --yes --compositor hyprland)
+own_conf
+STEP='add the shell.s templates' step=$(step_of --yes --compositor hyprland)
 XENV="NIRVANA_TEST_INTERRUPT=$step:temp" inst --yes --compositor hyprland
 XENV=
 r=$(last_run)
-left=$(find "$H/.config/hypr" -maxdepth 1 -name '.hyprland.lua.nirvana-*' | head -n 1)
+left=$(find "$H/.config/nirvana-shell" -maxdepth 1 -name '.matugen.toml.nirvana-*' | head -n 1)
 check "a run killed with a filled temporary file leaves it, journaled" eval '[[ $CODE == 137 && -f $left ]] && grep -qF "$left" "$r/journal.tsv"'
 cp -p "$left" "$W/left"
 printf 'changed\n' >>"$left"
@@ -938,7 +1198,7 @@ check "and is left alone" eval '[[ -f $left ]] && grep -q changed "$left"'
 cat "$W/left" >"$left"; touch -r "$W/left" "$left"
 inst --restore "$r" --yes
 expect "as journaled, it's removed" 0 "Restored"
-check "with everything else as before" eval '[[ ! -e $left && $(cat "$H/.config/hypr/hyprland.lua") == "-- mine" ]]'
+check "with everything else as before" eval '[[ ! -e $left && $(cat "$OWN") == "# mine" ]]'
 
 # A restore stopped right after creating restore.tsv leaves it empty.
 fresh
@@ -972,11 +1232,11 @@ done
 echo "## Edits made in the middle of a step (review finding, v1.2)"
 for phase in read prepared; do
     fresh
-    mkdir -p "$H/.config/hypr"; printf -- '-- mine\n' >"$H/.config/hypr/hyprland.lua"
-    STEP='add require' step=$(step_of --yes --compositor hyprland)
-    stopped_at "$step:$phase" 'printf -- "-- edited just then\n" >>"$H/.config/hypr/hyprland.lua"' --yes --compositor hyprland
+    own_conf
+    STEP='add the shell.s templates' step=$(step_of --yes --compositor hyprland)
+    stopped_at "$step:$phase" 'printf -- "-- edited just then\n" >>"$OWN"' --yes --compositor hyprland
     expect "an edit made just after the original is read ($phase) stops the step" 1 "changed while it was backed up|doesn.t match it|changed while installing"
-    check "the edit is kept, and nothing is added from the older version ($phase)" eval '[[ $(cat "$H/.config/hypr/hyprland.lua") == $'"'"'-- mine\n-- edited just then'"'"' ]]'
+    check "the edit is kept, and nothing is added from the older version ($phase)" eval '[[ $(cat "$OWN") == $'"'"'# mine\n-- edited just then'"'"' ]]'
 done
 
 echo "## Copy installs with an IPC list in the source (review finding, v1.2)"
@@ -1033,13 +1293,14 @@ seeding_world() { # an existing hyprland.lua, a config.kdl link, a dangling colo
     touch -d '2020-01-01' "$H/.config/hypr/hyprland.lua" "$H/elsewhere/config.kdl"
     touch -h -d '2020-01-01' "$H/.config/niri/config.kdl"
     cp -p "$H/.config/hypr/hyprland.lua" "$W/s.lua"; cp -p "$H/elsewhere/config.kdl" "$W/s.kdl"
+    s_o=$(others)
     s_h=$(meta "$H/.config/hypr/hyprland.lua") s_l=$(meta "$H/.config/niri/config.kdl") s_t=$(meta "$H/elsewhere/config.kdl")
 }
 seeding_kept() {
     [[ $CODE == 0 ]] && cmp -s "$H/.config/hypr/hyprland.lua" "$W/s.lua" && [[ $(meta "$H/.config/hypr/hyprland.lua") == "$s_h" ]] &&
         [[ -L $H/.config/niri/config.kdl && $(readlink "$H/.config/niri/config.kdl") == "$H/elsewhere/config.kdl" && $(meta "$H/.config/niri/config.kdl") == "$s_l" ]] &&
         cmp -s "$H/elsewhere/config.kdl" "$W/s.kdl" && [[ $(meta "$H/elsewhere/config.kdl") == "$s_t" ]] &&
-        [[ -L $H/.config/hypr/colors.lua && ! -e $H/nowhere.lua ]]
+        [[ -L $H/.config/hypr/colors.lua && ! -e $H/nowhere.lua ]] && [[ $(others | grep -vE " \./(kitty|cava|rofi)/|^\./(kitty|cava|rofi)[/ ]") == "$s_o" ]]
 }
 conf_world() {
     mkdir -p "$H/.config/hypr"
@@ -1066,8 +1327,8 @@ broken() {
     inst --yes --compositor both
     if "$3"; then fail "$1"; show; else ok "$1"; fi
 }
-# A line planted in plan_dotfiles(), before it plans the copy.
-PLANT='/^        plan_copy "\$src" "\$dest" 644 "create \$(tilde "\$dest") from dotfiles-defaults\/" \\$/i\'
+# A line planted in plan_dotfiles(), for each file.
+PLANT='/^        dest=\$CONFIG_HOME\/\$rel$/a\'
 broken "a newline added to an existing config is caught" seeding_world seeding_kept "$PLANT"'
         [[ -f $dest ]] \&\& echo >>"$dest"'
 broken "an existing config touched is caught" seeding_world seeding_kept "$PLANT"'
@@ -1087,11 +1348,14 @@ broken "an existing hyprland.conf touched is caught" conf_world conf_kept '/^   
 broken "seeding that fails is caught" seeding_world seeding_kept '/^    done < <(find "\$base" -type f -print0 | sort -z)$/a\
     return 3'
 broken "seeding that hides a hyprland.conf is caught" conf_world conf_kept \
-    '/^            \[\[ \$rel == hypr\/hyprland.lua \&\& ( -e \$CONFIG_HOME\/hypr\/hyprland.conf/d'
+    's/ hyprland.lua hyprland.conf quickshell.lua; then HYPR_FRESH=1$/ hyprland.lua quickshell.lua; then HYPR_FRESH=1/;s/^    \[\[ -z \$have \]\] && return 0$/    return 0/'
+# As if every compositor had no config yet.
+FORCE='s/^\(HYPR\|NIRI\)_FRESH=0$/\1_FRESH=1/'
+broken "an installer that adds the starter's files beside your config is caught" seeding_world seeding_kept "$FORCE"
 broken "an installer that overwrites existing files is caught" seeding_world seeding_kept \
-    's/^    \[\[ \$(kind_of "\$2") == missing \]\] || return 0$/    :/'
+    "$FORCE"';s/^    \[\[ \$(kind_of "\$2") == missing \]\] || return 0$/    :/'
 broken "an installer that writes through dangling links is caught" seeding_world seeding_kept \
-    's/^    if \[\[ -L \$p \]\]; then printf link$/    if false; then printf link/;s/^        if \[\[ -L \$dest \&\& ! -e \$dest \]\]; then$/        if false; then/;s/^            \[\[ -e \$path || -L \$path \]\] \&\& die "\$(tilde "\$path") appeared while installing; stopped before changing it" ;;$/            : ;;/;s/^        copy | text | fetch) \[\[ -e \$path || -L \$path \]\] \&\& .*$/        copy | text | fetch) : ;;/;s/^    mv -T -- "\$tmp" "\$path" || { rm -f -- "\$tmp"; die "couldn.t put \$(tilde "\$path") in place; stopped"; }$/    cat -- "$tmp" >"$path" \&\& chmod "$mode" -- "$path" || die x/'
+    "$FORCE"';s/^    if \[\[ -L \$p \]\]; then printf link$/    if false; then printf link/;s/^        if \[\[ -L \$dest \&\& ! -e \$dest \]\]; then$/        if false; then/;s/^            \[\[ -e \$path || -L \$path \]\] \&\& die "\$(tilde "\$path") appeared while installing; stopped before changing it" ;;$/            : ;;/;s/^        copy | text | fetch) \[\[ -e \$path || -L \$path \]\] \&\& .*$/        copy | text | fetch) : ;;/;s/^    mv -T -- "\$tmp" "\$path" || { rm -f -- "\$tmp"; die "couldn.t put \$(tilde "\$path") in place; stopped"; }$/    cat -- "$tmp" >"$path" \&\& chmod "$mode" -- "$path" || die x/'
 
 echo
 if ((bad)); then echo "$n checks: some FAILED"; exit 1; fi

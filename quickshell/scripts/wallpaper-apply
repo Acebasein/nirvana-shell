@@ -34,4 +34,4 @@ if [[ -f $scheme ]] && command -v jq >/dev/null; then
     [[ $type == scheme-* ]] && opts+=(-t "$type")
     [[ $contrast =~ ^-?[0-9]+(\.[0-9]+)?$ ]] && opts+=(--contrast "$contrast")
 fi
-nice -n 19 matugen image "$still" --source-color-index 0 "${opts[@]}"
+nice -n 19 "$(dirname "$0")/matugen-shell" image "$still" --source-color-index 0 "${opts[@]}"

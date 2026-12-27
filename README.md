@@ -65,6 +65,7 @@ Other distributions aren't supported.
   that way fail unless you run an agent of your own.
 - The AI chat and the anime, manga and novel readers haven't had a
   security review.
+- Screenshots don't work on Hyprland yet.
 - Clipboard history isn't collected outside the isolated test environment.
 - The installer's `--update` is disabled.
 - Fractional scaling and mixed-DPI monitors aren't tested.
@@ -85,6 +86,11 @@ To try the preview, preferably in a virtual machine or on a spare
 computer, see [Installation](quickshell/README.md#installation). The
 installer shows its whole plan before changing anything, keeps backups of
 what it changes, and can undo it.
+
+If you have a Hyprland, Niri or Matugen config already, the installer
+leaves it exactly as it is: no keys, effects or rules are added. The
+shell's optional keys are in
+[quickshell/references](quickshell/references/README.md), to copy from.
 
 ## Roadmap
 

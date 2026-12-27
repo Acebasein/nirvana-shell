@@ -1,0 +1,38 @@
+# Your own matugen templates and Nirvana Shell. Nothing loads this file: copy
+# what you want.
+#
+# The shell makes its colours with a config of its own,
+# ~/.config/nirvana-shell/matugen.toml, which the installer creates. It never
+# changes or runs yours, ~/.config/matugen/config.toml. So a new wallpaper
+# recolours the shell alone, and nothing here is needed for that.
+#
+# To have other apps follow the wallpaper too, choose one:
+#
+# A. Add their templates to the shell's config. Copy each [templates.NAME]
+#    table you want to the end of ~/.config/nirvana-shell/matugen.toml. The
+#    installer adds to that file only a template of the shell's own that's
+#    missing, and never changes what you put there.
+#
+# B. Use your own config for everything. Add the table below to it, then put a
+#    link to it in place of the shell's:
+#
+#        mv ~/.config/nirvana-shell/matugen.toml ~/.config/nirvana-shell/matugen.toml.old
+#        ln -s ~/.config/matugen/config.toml ~/.config/nirvana-shell/matugen.toml
+#
+#    Every new wallpaper then runs all of your templates and hooks. The
+#    installer leaves a link there alone. To go back, remove the link and run
+#    the installer again.
+
+# matugen 4 needs this table; keep yours if it's there already.
+[config]
+
+# The shell's colours (needed for B only).
+[templates.quickshell]
+input_path  = "~/.config/quickshell/scripts/matugen/quickshell.json.hbs"
+output_path = "~/.config/quickshell/colors/Colors.json"
+
+# niri's focus ring (needed for B only, and if your niri config includes
+# niri-colors.kdl: see niri.kdl here). The installer puts the template there.
+# [templates.niri]
+# input_path  = "~/.config/nirvana-shell/templates/niri.kdl"
+# output_path = "~/.config/nirvana-shell/niri-colors.kdl"

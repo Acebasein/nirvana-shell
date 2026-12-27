@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# matugen for the standalone wallpaper picker: with your own matugen config
+# (see README.md). In the shell this script uses the shell's config instead.
+exec matugen "$@"

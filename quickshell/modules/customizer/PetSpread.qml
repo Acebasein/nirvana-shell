@@ -64,7 +64,7 @@ Spread {
     Leaf {
         kicker: "§ 1"
         title: "Your pet"
-        intro: "A small friend on the bar. Its tricks, reminders and treats are in its hub (SUPER+space)."
+        intro: "A small friend on the bar. Its tricks, reminders and treats are in its hub: click it."
         spacing: 18
 
         Entry {

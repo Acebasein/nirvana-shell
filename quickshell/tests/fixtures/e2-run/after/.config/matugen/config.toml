@@ -1,0 +1,9 @@
+[config]
+
+[templates.quickshell]
+input_path  = "~/.config/matugen/templates/quickshell.json.hbs"
+output_path = "~/.config/quickshell/colors/Colors.json"
+
+[templates.niri]
+input_path  = "~/.config/matugen/templates/niri.kdl"
+output_path = "~/.config/niri/colors.kdl"

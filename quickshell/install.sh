@@ -8,8 +8,8 @@
 #   ./install.sh --no-deps        skip packages and fonts (lists what's missing)
 #   ./install.sh --extras         also install ollama, github-cli and go, and create
 #                                 the Python venvs for anime/manga/novel
-#   ./install.sh --no-hypr        leave ~/.config/hypr alone
-#   ./install.sh --no-niri        leave ~/.config/niri alone
+#   ./install.sh --no-hypr        no starter config for Hyprland
+#   ./install.sh --no-niri        no starter config for niri
 #   ./install.sh --compositor C   hyprland, niri or both: which to install and set up
 #                                 (otherwise those already installed, or Hyprland)
 #   ./install.sh --github USER    GitHub user for the contributions widget
@@ -31,6 +31,12 @@
 # upgraded system, and never by upgrading it: that's yours to do, with your
 # distribution's updater. --restore undoes file changes only, not packages
 # installed nor git changes. The checkout must be inside your home folder.
+#
+# Your own Hyprland, niri, matugen, kitty, cava and rofi configs are never
+# changed nor added to: a starter is installed only where the folder for it is
+# missing or empty. It's checked by its compositor then, and this exits with 1,
+# now and on every later run, for as long as it's refused.
+# Optional keys and settings to copy from are in references/.
 #
 # Fonts come from fixed upstream revisions listed in fonts.txt. All the missing
 # ones are downloaded and checked (size and SHA-256) before any is installed:
@@ -88,7 +94,7 @@ confirm() {
 
 cancelled() { warn "Cancelled, nothing was changed"; exit 1; }
 
-usage() { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 
 # needs_value OPTION ARGS...: the option's value is there.
 needs_value() { (($# >= 2)) || die "$1 needs a value"; }
@@ -359,8 +365,10 @@ MISSING_PKGS=()
 NEED_REPLACE=
 FETCH=()       # the fonts to fetch: their numbers in FONT_FILE and the rest
 FONTS_FAILED=0 # one didn't download or check out, so none was installed
-CHECK_HYPR=0
-CHECK_NIRI=0
+HYPR_FRESH=0
+NIRI_FRESH=0
+CONFIG_BAD=    # the run whose starter its compositor refuses, or empty
+UNCHECKED=()   # the starters that couldn't be checked
 
 add_act() {
     ACT+=("$1$US$2$US$3$US$4$US$5")
@@ -527,10 +535,6 @@ plan_append() { # DEST TEXT DESC HOWTO
     TEXTS+=("$2")
     add_act append "$1" $((${#TEXTS[@]} - 1)) - "$3"
 }
-plan_replace() { # DEST SRC DESC HOWTO
-    modifiable "$1" "${4-}" || return 1
-    add_act replace "$1" "$2" - "$3"
-}
 plan_replace_text() { # DEST TEXT DESC
     modifiable "$1" "" || return 1
     TEXTS+=("$2")
@@ -665,23 +669,75 @@ plan_state() {
     done < <(find "$SRC_DIR/defaults" -type f -print0 | sort -z)
 }
 
-# Files outside quickshell/ that each install owns: hyprland.lua, niri's
-# config.kdl and the colour files matugen writes. Created from the repo's
-# dotfiles-defaults/ when missing, never touched again (git ignores them).
+# Compositor configs are yours. A starter is installed only where a compositor
+# has no config folder yet, or an empty one. If there's anything in it, even
+# without a main config, it's taken for yours: nothing in it is created,
+# changed or replaced, by a first install, a reinstall or an upgrade.
+#
+# compositor_fresh NAME DIR REFERENCE START FILE...: whether DIR is missing or
+# empty, and can be written to. If not, says why and what to do by hand,
+# naming the first of FILEs (the main configs) that's there.
+compositor_fresh() {
+    local name=$1 dir=$2 ref=$TARGET/references/$3 start=$4 f why have
+    shift 4
+    for f; do
+        [[ -e $dir/$f || -L $dir/$f ]] || continue
+        [[ $f == hyprland.conf ]] && start='exec-once = qs'
+        skip "$name: $(tilde "$dir/$f") is there already ($(describe "$dir/$f")), so nothing in $(tilde "$dir") is created or changed. If your config doesn't start the shell yet, add: $start. Optional keys to copy: $(tilde "$ref")"
+        return 1
+    done
+    why=$(why_unsafe "$dir/$1")
+    [[ -z $why ]] || { skip "$name: $why, so nothing in $(tilde "$dir") is created or changed. Optional keys to copy: $(tilde "$ref")"; return 1; }
+    [[ -e $dir ]] || return 0
+    have=$(find "$dir" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | LC_ALL=C sort | head -n 3 | tr '\n' ' ') || have="files that can't be listed "
+    [[ -z $have ]] && return 0
+    skip "$name: $(tilde "$dir") has files already (${have% }) but no main config, so nothing in it is created or changed. To get the starter, move that folder away and run this again; or copy it from $(tilde "$REPO_DIR")/dotfiles-defaults"
+    return 1
+}
+# old_keys FILE: says so if FILE is an earlier version's, which had keys.
+old_keys() {
+    grep -qsE '(launcherWindow toggle|"launcherWindow" "toggle")' "$1" || return 0
+    note "$(tilde "$1") is from an earlier version and still binds the shell's old keys: it's kept as it is; to stop using them, delete the binds in it yourself"
+}
+# (An earlier version had matugen write niri's colours into ~/.config/niri.)
+old_colours() {
+    grep -qsE '^[[:space:]]*include .*"(\./)?colors\.kdl"' "$1" || return 0
+    note "$(tilde "$1") includes colors.kdl, which isn't updated any more: nothing is written to $(tilde "${1%/*}"). To have niri's colours follow the wallpaper again, include \"~/.config/nirvana-shell/niri-colors.kdl\" there instead (see $(tilde "$TARGET")/references/niri.kdl)"
+}
+plan_compositors() {
+    if ((HYPR && ON_HYPR)); then
+        [[ -f $REPO_DIR/hypr/quickshell.lua ]] || die "the repo is missing hypr/quickshell.lua"
+        grep -qs '^require("quickshell")' "$REPO_DIR/dotfiles-defaults/hypr/hyprland.lua" ||
+            die "the starter hyprland.lua doesn't require quickshell"
+        # hyprland.conf too: Hyprland prefers hyprland.lua, so a new one would hide it.
+        if compositor_fresh Hyprland "$CONFIG_HOME/hypr" hyprland.lua \
+            'hl.on("hyprland.start", function() hl.exec_cmd("qs") end)' hyprland.lua hyprland.conf quickshell.lua; then HYPR_FRESH=1
+        else old_keys "$CONFIG_HOME/hypr/quickshell.lua"; fi
+    fi
+    if ((NIRI && ON_NIRI)); then
+        [[ -f $REPO_DIR/niri/quickshell.kdl ]] || die "the repo is missing niri/quickshell.kdl"
+        grep -qs '^include "quickshell.kdl"' "$REPO_DIR/dotfiles-defaults/niri/config.kdl" ||
+            die "the starter config.kdl doesn't include quickshell.kdl"
+        if compositor_fresh niri "$CONFIG_HOME/niri" niri.kdl \
+            'spawn-at-startup "qs"' config.kdl quickshell.kdl; then NIRI_FRESH=1
+        else old_keys "$CONFIG_HOME/niri/quickshell.kdl"; old_colours "$CONFIG_HOME/niri/quickshell.kdl"; fi
+    fi
+}
+
+# Files outside quickshell/, from the repo's dotfiles-defaults/: the starters,
+# for the compositors above, and colours for apps that have no config folder
+# yet. Never touched again once they're there.
 plan_dotfiles() {
     local base=$REPO_DIR/dotfiles-defaults src rel dest
     [[ -d $base ]] || return 0
     while IFS= read -r -d '' src; do
         rel=${src#"$base/"}
         dest=$CONFIG_HOME/$rel
-        if [[ $rel == hypr/* ]]; then
-            ((HYPR && ON_HYPR)) || continue
-            # Hyprland prefers hyprland.lua, so a new one would hide your hyprland.conf
-            [[ $rel == hypr/hyprland.lua && ( -e $CONFIG_HOME/hypr/hyprland.conf || -L $CONFIG_HOME/hypr/hyprland.conf ) ]] && continue
-        fi
-        if [[ $rel == niri/* ]]; then
-            ((NIRI && ON_NIRI)) || continue
-        fi
+        case $rel in
+            hypr/*) ((HYPR_FRESH)) || continue ;;
+            niri/*) ((NIRI_FRESH)) || continue ;;
+            *) [[ -e $CONFIG_HOME/${rel%%/*} || -L $CONFIG_HOME/${rel%%/*} ]] && continue ;;
+        esac
         if [[ -L $dest && ! -e $dest ]]; then
             skip "$(tilde "$dest") is a symlink to a missing file ($(readlink -- "$dest")), so it's left alone; to use the starter, copy $(tilde "$src") there yourself"
             continue
@@ -691,26 +747,37 @@ plan_dotfiles() {
     done < <(find "$base" -type f -print0 | sort -z)
 }
 
+# matugen makes the shell's colours with a config of the shell's own
+# (scripts/matugen-shell runs it), so yours, in ~/.config/matugen, is neither
+# changed nor run. If it's a symlink, it's yours too: left alone.
+MATUGEN_CONF=$CONFIG_HOME/nirvana-shell/matugen.toml
 MATUGEN_ADD=
-# matugen_template NAME INPUT OUTPUT: register a template in matugen's config
-# (all of them added in one step, by plan_matugen).
+# matugen_template NAME INPUT OUTPUT: register a template in it (all of them
+# added in one step, by plan_matugen).
 matugen_template() {
-    local conf=$CONFIG_HOME/matugen/config.toml
-    [[ $(kind_of "$conf") == file && -z ${PK[$conf]+x} ]] && grep -qs "^\[templates\.$1\]" "$conf" && return 0
+    [[ $(kind_of "$MATUGEN_CONF") == file ]] && grep -qs "^\[templates\.$1\]" "$MATUGEN_CONF" && return 0
     MATUGEN_ADD+=$(printf '\n[templates.%s]\ninput_path  = "%s"\noutput_path = "%s"\n' "$1" "$2" "$3")$'\n'
 }
 plan_matugen() {
-    local conf=$CONFIG_HOME/matugen/config.toml add=
+    local add= yours=$CONFIG_HOME/matugen/config.toml
+    [[ ! -e $yours && ! -L $yours ]] ||
+        note "$(tilde "$yours") is yours: the shell doesn't change or run it; to have your own templates follow the wallpaper, see $(tilde "$TARGET")/references/matugen.toml"
+    if [[ $(kind_of "$MATUGEN_CONF") == link ]]; then
+        note "the shell's colours use the matugen config you linked at $(tilde "$MATUGEN_CONF")"
+        return 0
+    fi
     # matugen 4 refuses a config without a [config] table ("missing field
     # `config`"), even for --dry-run, which leaves the picker's cards grey
     # and every wallpaper change uncoloured.
-    if ! { [[ $(kind_of "$conf") == file ]] && grep -qs '^\[config\]' "$conf"; }; then add=$'\n[config]\n'; fi
+    if ! { [[ $(kind_of "$MATUGEN_CONF") == file ]] && grep -qs '^\[config\]' "$MATUGEN_CONF"; }; then add=$'\n[config]\n'; fi
     add+=$MATUGEN_ADD
     [[ -n $add ]] || return 0
-    case $(kind_of "$conf") in
-        missing) plan_text "$conf" "${add#$'\n'}" 644 "create $(tilde "$conf") with the shell's templates" \
-            "add these to matugen's config yourself:$add" || true ;;
-        *) plan_append "$conf" "$add" "add the shell's templates to $(tilde "$conf")" \
+    case $(kind_of "$MATUGEN_CONF") in
+        missing) plan_text "$MATUGEN_CONF" "# The shell's own matugen config: makes its colours from the wallpaper.
+# To add templates of yours, see references/matugen.toml in the shell's folder.
+$add" 644 "create $(tilde "$MATUGEN_CONF"), the shell's own matugen config" \
+            "put these in it yourself:$add" || true ;;
+        *) plan_append "$MATUGEN_CONF" "$add" "add the shell's templates to $(tilde "$MATUGEN_CONF")" \
             "add these to it yourself:$add" || true ;;
     esac
 }
@@ -722,6 +789,7 @@ plan_helpers() {
         plan_dir "$d" || true
     done
     plan_state
+    plan_compositors
     plan_dotfiles
 
     local link=$BIN_DIR/setwall want=$TARGET/scripts/setwall
@@ -734,90 +802,27 @@ plan_helpers() {
     fi
     [[ :$PATH: == *":$BIN_DIR:"* ]] || note "$(tilde "$BIN_DIR") is not on your PATH"
 
-    local mg=$CONFIG_HOME/matugen/templates
-    plan_copy "$SRC_DIR/scripts/matugen/quickshell.json.hbs" "$mg/quickshell.json.hbs" 644 \
-        "install the matugen template quickshell.json.hbs" || true
-    matugen_template quickshell "~/.config/matugen/templates/quickshell.json.hbs" "~/.config/quickshell/colors/Colors.json"
+    matugen_template quickshell "$(tilde "$TARGET")/scripts/matugen/quickshell.json.hbs" "$(tilde "$TARGET")/colors/Colors.json"
 }
 
-# hypr/quickshell.lua (next to quickshell/ in the repo) holds only what the
-# shell needs: keybinds, blur, animations and scale. It is added to your own
-# hyprland.lua with require("quickshell"); nothing else is touched.
+# With the starters: hypr/quickshell.lua (blur, animations and scale) next to
+# hyprland.lua, which loads it.
 plan_hypr() {
-    local src=$REPO_DIR/hypr/quickshell.lua dst=$CONFIG_HOME/hypr main ql how
-    main=$dst/hyprland.lua
-    ql=$dst/quickshell.lua
-    how="copy $(tilde "$src") to $(tilde "$ql") and add require(\"quickshell\") to your Hyprland config yourself"
-    [[ -f $src ]] || { skip "the repo is missing hypr/quickshell.lua: Hyprland not set up"; return; }
-    if [[ $(realpath -m -- "$ql") == "$src" ]]; then
-        note "Hyprland already uses $(tilde "$src")"
-        return
-    fi
-    case $(kind_of "$main") in
-        file) ;;
-        missing)
-            # Creating hyprland.lua would make Hyprland ignore an existing hyprland.conf
-            skip "no $(tilde "$main"): $how"
-            return ;;
-        *) skip "$(tilde "$main") is a symlink or not a file, so it's left alone; $how"; return ;;
-    esac
-    local why
-    why=$(why_unsafe "$main")
-    [[ -z $why ]] || { skip "$why, so Hyprland isn't set up; $how"; return; }
-    case $(kind_of "$ql") in
-        missing) plan_copy "$src" "$ql" 644 "copy hypr/quickshell.lua (the shell's keys, blur, animations, scale) to $(tilde "$dst")" "$how" || return ;;
-        file)
-            [[ -n ${PK[$ql]+x} ]] || cmp -s "$src" "$ql" ||
-                plan_replace "$ql" "$src" "update $(tilde "$ql") from the repo (yours is kept in the backup)" "$how" || return ;;
-        *) skip "$(tilde "$ql") is a symlink or not a file, so it's left alone; $how"; return ;;
-    esac
-    if [[ -n ${PK[$main]+x} ]]; then
-        grep -qs 'require("quickshell")' "$REPO_DIR/dotfiles-defaults/hypr/hyprland.lua" ||
-            die "the starter hyprland.lua doesn't require quickshell"
-    elif ! grep -qs 'require("quickshell")' "$main"; then
-        plan_append "$main" $'\n-- Quickshell keybinds, blur, animations and scale\nrequire("quickshell")\n' \
-            "add require(\"quickshell\") to $(tilde "$main")" "$how" || return
-    fi
-    CHECK_HYPR=1
+    plan_copy "$REPO_DIR/hypr/quickshell.lua" "$CONFIG_HOME/hypr/quickshell.lua" 644 \
+        "copy hypr/quickshell.lua (blur, animations, scale) to $(tilde "$CONFIG_HOME/hypr")" || true
 }
 
-# The same for niri: niri/quickshell.kdl (keybinds, and the colours matugen
-# writes) next to your config.kdl, included at its end.
+# And niri/quickshell.kdl next to config.kdl, which includes it. That takes in
+# the wallpaper's colours, which matugen writes to the shell's own folder,
+# never to ~/.config/niri; a config of yours can include the same file.
 plan_niri() {
-    local src=$REPO_DIR/niri/quickshell.kdl dst=$CONFIG_HOME/niri main qk how inc='^\s*include .*"(\./)?quickshell\.kdl"'
-    main=$dst/config.kdl
-    qk=$dst/quickshell.kdl
-    how="copy $(tilde "$src") to $(tilde "$qk") and include it from your niri config yourself"
-    [[ -f $src ]] || { skip "the repo is missing niri/quickshell.kdl: niri not set up"; return; }
-    case $(kind_of "$main") in
-        file) ;;
-        missing) skip "no $(tilde "$main"): start niri once, or $how"; return ;;
-        *) skip "$(tilde "$main") is a symlink or not a file, so it's left alone; $how"; return ;;
-    esac
-    local why
-    why=$(why_unsafe "$main")
-    [[ -z $why ]] || { skip "$why, so niri isn't set up; $how"; return; }
-    if [[ $(realpath -m -- "$qk") != "$src" ]]; then
-        case $(kind_of "$qk") in
-            missing) plan_copy "$src" "$qk" 644 "copy niri/quickshell.kdl (the shell's keys, the wallpaper's colours) to $(tilde "$dst")" "$how" || return ;;
-            file)
-                [[ -n ${PK[$qk]+x} ]] || cmp -s "$src" "$qk" ||
-                    plan_replace "$qk" "$src" "update $(tilde "$qk") from the repo (yours is kept in the backup)" "$how" || return ;;
-            *) skip "$(tilde "$qk") is a symlink or not a file, so it's left alone; $how"; return ;;
-        esac
-    fi
-    if [[ -n ${PK[$main]+x} ]]; then
-        grep -qsE "$inc" "$REPO_DIR/dotfiles-defaults/niri/config.kdl" || die "the starter config.kdl doesn't include quickshell.kdl"
-    elif ! grep -qsE "$inc" "$main"; then
-        plan_append "$main" $'\n// Quickshell keybinds, and the wallpaper\'s colours\ninclude "quickshell.kdl"\n' \
-            "include quickshell.kdl in $(tilde "$main")" "$how" || return
-    fi
-    local tpl=$REPO_DIR/matugen/templates/niri.kdl
-    if [[ -f $tpl ]]; then
-        plan_copy "$tpl" "$CONFIG_HOME/matugen/templates/niri.kdl" 644 "install the matugen template niri.kdl" || true
-        matugen_template niri "~/.config/matugen/templates/niri.kdl" "~/.config/niri/colors.kdl"
-    fi
-    CHECK_NIRI=1
+    plan_copy "$REPO_DIR/niri/quickshell.kdl" "$CONFIG_HOME/niri/quickshell.kdl" 644 \
+        "copy niri/quickshell.kdl (the wallpaper's colours) to $(tilde "$CONFIG_HOME/niri")" || true
+}
+plan_niri_colours() {
+    local own=$CONFIG_HOME/nirvana-shell/templates/niri.kdl
+    plan_copy "$REPO_DIR/matugen/templates/niri.kdl" "$own" 644 "install the shell's matugen template for niri's colours" || return 0
+    matugen_template niri "$(tilde "$own")" "$(tilde "$CONFIG_HOME")/nirvana-shell/niri-colors.kdl"
 }
 
 plan_ipc() {
@@ -936,6 +941,13 @@ start_run() {
         printf '#options\t%s\n' "$(printf '%q ' "${ORIG_ARGS[@]}" | tr '\t\n' '  ')"
     } >"$JOURNAL" || die "couldn't write the journal in $(tilde "$RUN"); nothing was changed"
     sync_file "$JOURNAL"
+    # The starters it installs, until their compositors accept them (see
+    # check_starters): before the first change, so that stopping at any point
+    # leaves it.
+    if ((HYPR_FRESH || NIRI_FRESH)); then
+        printf '%s' "$( ((HYPR_FRESH)) && echo hyprland; ((NIRI_FRESH)) && echo niri )"$'\n' >"$RUN/unchecked" && sync_file "$RUN/unchecked" ||
+            die "couldn't write to $(tilde "$RUN"); nothing was changed"
+    fi
     cat >"$RUN/RESTORE.txt" <<EOF
 This folder holds what Nirvana Shell's installer changed in one run, and the
 copies it made first. To see what undoing it would do, then to undo it:
@@ -1277,17 +1289,71 @@ execute_plan() {
     info "To undo it: $SRC_DIR/install.sh --restore $RUN"
 }
 
+# ── Checking the starters ────────────────────────────────────────────────────
+# A starter is checked by its compositor after it's installed. The run that
+# installed it lists it in its folder ("unchecked") until it has passed, so a
+# later run checks it again instead of taking it for a config of yours:
+# a check that failed, or couldn't be made, is never forgotten.
+
+# unchecked_runs NAME: the runs (not restored) whose starter hasn't passed.
+unchecked_runs() {
+    local d
+    [[ -d $BACKUPS && ! -L $BACKUPS ]] || return 0
+    for d in "$BACKUPS"/*/; do
+        d=${d%/}
+        [[ -f $d/unchecked && ! -L $d/unchecked && ! -e $d/restored ]] || continue
+        grep -qx "$1" "$d/unchecked" && printf '%s\n' "$d"
+    done
+    return 0
+}
+# starter_ok NAME RUNS: it has passed, or isn't there any more.
+starter_ok() {
+    local d
+    while IFS= read -r d; do
+        sed -i "/^$1\$/d" "$d/unchecked" || warn "couldn't write to $(tilde "$d"): the $1 starter will be checked again next time"
+    done <<<"$2"
+}
+verify_hyprland() {
+    # Hyprland only checks a config with a runtime folder: a private one, so
+    # it works without a login session, and leaves a running one alone.
+    local rt out rc=0
+    rt=$(mktemp -d) || return 1
+    out=$(XDG_RUNTIME_DIR=$rt Hyprland --verify-config -c "$1" 2>&1) || rc=$?
+    rm -rf -- "$rt"
+    printf '%s\n' "$out"
+    ((rc == 0)) && grep -q '^config ok' <<<"$out"
+}
+verify_niri() { niri validate -c "$1" 2>&1; }
+# check_starter NAME PROGRAM CONFIG COMMAND
+check_starter() {
+    local name=$1 prog=$2 conf=$3 cmd=$4 runs run out
+    runs=$(unchecked_runs "$name")
+    [[ -n $runs ]] || return 0
+    [[ -e $conf || -L $conf ]] || { starter_ok "$name" "$runs"; return 0; }
+    if ! command -v "$prog" >/dev/null; then UNCHECKED+=("$prog"); return 0; fi
+    if out=$("verify_$name" "$conf"); then
+        starter_ok "$name" "$runs"
+        info "$prog accepts $(tilde "$conf")"
+        return 0
+    fi
+    run=${runs##*$'\n'} # the newest
+    CONFIG_BAD=$run
+    warn "$prog doesn't accept $(tilde "$conf"), which the installer made:"
+    { grep -v '^[[:space:]]*$' <<<"$out" || true; } | tail -n 12 | sed 's/^/     /' >&2
+    warn "check it again with: $cmd $conf"
+    warn "To undo the run that installed it: $SRC_DIR/install.sh --restore $run"
+}
+# Also those of earlier runs, whichever compositor this one is for. (A config
+# that was yours isn't checked: nothing in it was changed.)
+check_starters() {
+    check_starter hyprland Hyprland "$CONFIG_HOME/hypr/hyprland.lua" "Hyprland --verify-config -c"
+    check_starter niri niri "$CONFIG_HOME/niri/config.kdl" "niri validate -c"
+}
 post_checks() {
-    if ((CHECK_HYPR)) && command -v Hyprland >/dev/null; then
-        Hyprland --verify-config -c "$CONFIG_HOME/hypr/hyprland.lua" 2>&1 | grep -q '^config ok' ||
-            warn "Hyprland reports errors; check with: Hyprland --verify-config -c $CONFIG_HOME/hypr/hyprland.lua"
-    fi
-    if ((CHECK_NIRI)) && command -v niri >/dev/null; then
-        niri validate -c "$CONFIG_HOME/niri/config.kdl" >/dev/null 2>&1 || warn "niri reports errors; check with: niri validate"
-    fi
+    seam check start
+    check_starters
     check_scale
 }
-
 check_scale() {
     command -v jq >/dev/null || return 0
     local scaled
@@ -1610,10 +1676,15 @@ plan_all() {
             "record the revision copied" || true
     fi
     plan_helpers
-    ((HYPR && ON_HYPR)) && plan_hypr
-    ((NIRI && ON_NIRI)) && plan_niri
+    ((HYPR_FRESH)) && plan_hypr
+    ((NIRI_FRESH)) && plan_niri
+    ((NIRI && ON_NIRI)) && plan_niri_colours
     plan_matugen
     plan_ipc
+    local c
+    for c in hyprland niri; do
+        [[ -z $(unchecked_runs "$c") ]] || note "the $c starter from an earlier run hasn't passed its compositor's check: it's checked again at the end"
+    done
     plan_github
     plan_venvs
 }
@@ -1659,18 +1730,31 @@ plan_all
 go_ahead
 post_checks
 
+if [[ -n $CONFIG_BAD ]]; then
+    printf '\n'
+    warn "Don't log in with that config yet: undo it as above, or correct it and run this again. Until it passes, every run checks it and stops here."
+    ((FONTS_FAILED)) && warn "(No fonts were installed either: see above.)"
+    exit 1
+fi
+
 printf '\nNext steps:\n'
-((ON_HYPR)) && cat <<EOF
-  *  The starter hyprland.lua starts the shell already. With your own config,
-     start it from hl.on("hyprland.start", function() ... end):
-       hl.exec_cmd("qs")
-     then log into Hyprland (or run: hyprctl reload). Quickshell keybinds, blur,
-     animations and scale live in ~/.config/hypr/quickshell.lua.
+if ((HYPR_FRESH || NIRI_FRESH)); then
+    cat <<EOF
+  *  Log into $( ((HYPR_FRESH)) && printf Hyprland; ((HYPR_FRESH && NIRI_FRESH)) && printf ' or '; ((NIRI_FRESH)) && printf niri ): the starter config starts the shell. SUPER + R opens the
+     launcher and SUPER + Q a terminal; the other keys are in the config.
 EOF
-((ON_NIRI)) && cat <<EOF
-  *  The starter config.kdl starts the shell already. With your own config:
-       spawn-at-startup "qs"
-     then log into niri. Quickshell keybinds live in ~/.config/niri/quickshell.kdl.
+fi
+if ((ON_HYPR && !HYPR_FRESH || ON_NIRI && !NIRI_FRESH)); then
+    cat <<EOF
+  *  A compositor config of your own is left as it is, with no keys or settings
+     added: how to start the shell from it is above, under "Left for you".
+EOF
+fi
+cat <<EOF
+  *  Optional keys and settings to copy from, and the commands behind them:
+       $(tilde "$TARGET")/references/README.md
+     Without any keys: the bar's buttons open the launcher, the settings and
+     the power menu; the edge line's System tab, the wallpaper picker.
 EOF
 cat <<EOF
   *  Put a wallpaper in ~/Pictures/wallpapers and run: setwall <file>
@@ -1680,6 +1764,11 @@ cat <<EOF
   *  Change the GitHub widget's user later with:
        qs ipc call github setUser <name>     (empty string disables it)
 EOF
+if ((${#UNCHECKED[@]})); then
+    printf '\n'
+    names=${UNCHECKED[*]}
+    warn "Not checked yet: the starter config for ${names/ / and }, not being installed. Once it is, run this again before you log in: it's checked then."
+fi
 if ((FONTS_FAILED)); then
     printf '\n'
     warn "No fonts were installed: one couldn't be downloaded, or wasn't the file it should be (see above)."

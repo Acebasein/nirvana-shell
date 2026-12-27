@@ -1783,7 +1783,7 @@ ShellRoot {
     IpcHandler {
         target: "visBottom"
 
-        function toggle() {
+        function toggle(): void {
             visBottom.visible = !visBottom.visible
         }
     }
@@ -1859,7 +1859,7 @@ ShellRoot {
     IpcHandler {
         target: "launcherWindow"
 
-        function toggle() {
+        function toggle(): void {
             if (root.launcherOpen && !root.activeLauncher.closing)
                 root.closeLauncher()
             else
@@ -1867,18 +1867,18 @@ ShellRoot {
         }
 
         // dial | trie | catalogue
-        function style(id: string) {
+        function style(id: string): void {
             Services.LauncherStyle.setStyle(id)
         }
 
-        function cycleStyle() {
+        function cycleStyle(): void {
             Services.LauncherStyle.cycle()
         }
     }
 
     IpcHandler {
         target: "wallpaper"
-        function toggle() {
+        function toggle(): void {
             if (!wallpaperLoader.active)
                 wallpaperLoader.active = true
             const picker = wallpaperLoader.item

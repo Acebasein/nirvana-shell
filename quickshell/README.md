@@ -50,7 +50,7 @@ A feature-complete [Quickshell](https://quickshell.outfoxxed.me/) desktop shell 
 
 ## Installation
 
-Targets **Arch Linux** with **Hyprland (0.56+, Lua config)** or **niri (26.04+)**; see [Hyprland and niri](#hyprland-and-niri) for what differs. The repo holds the whole dotfiles tree; the shell lives in `quickshell/`, and the installer also reads `hypr/quickshell.lua` and `niri/quickshell.kdl` next to it.
+Targets **Arch Linux** with **Hyprland (0.56+, Lua config)** or **niri (26.04+)**; see [Hyprland and niri](#hyprland-and-niri) for what differs. The repo holds the whole dotfiles tree; the shell lives in `quickshell/`, and the installer also reads `hypr/`, `niri/`, `matugen/` and `dotfiles-defaults/` next to it.
 
 > **This is a development preview, not a release.** Read [Preview limitations](#preview-limitations) first: among other things, the screen doesn't lock by itself, and apps that ask for administrator rights may not get to. Try it on a spare machine, a virtual machine or a separate user account.
 
@@ -68,8 +68,8 @@ The installer first works out a plan, reading only, and shows it: every package 
 1. Installs the packages listed in [`dependencies.txt`](dependencies.txt) that are missing, with `pacman` (Quickshell, Qt6 extras, PipeWire, NetworkManager, BlueZ + `python-gobject` for the pairing agent, `cava`, `cliphist`, `grim`/`slurp`, `matugen`, Nerd Fonts, Noto incl. CJK, …); no AUR helper is needed. If everything is installed already, `pacman` isn't run at all. See [Packages](#packages) for when it won't install
 2. Downloads the fonts listed in [`fonts.txt`](fonts.txt) that are missing (67 files, about 68 MB, for a first install) into `~/.local/share/fonts/quickshell-themes`: the type of the desktop themes and power menus, and the Material Symbols icon font (unless it's already installed). See [Fonts](#fonts)
 3. Symlinks the config to `~/.config/quickshell`. If something is there already, it's replaced only once you've said so on its own: interactively, a second question; with `--yes`, only with `--replace-existing` as well. What was there is moved into the run's backup folder (a symlink: only the link, never what it points to)
-4. Creates the data directories (`~/Pictures/wallpapers`, `~/Pictures/screenshots`, `~/Videos/recordings`, …), links `setwall` into `~/.local/bin` (unless you have one), and registers the matugen template; creates your settings files from `defaults/` (see [Your settings](#your-settings)), and any missing `hyprland.lua` or matugen colour file in `~/.config` from `../dotfiles-defaults/` (a `hyprland.lua` only if you have no `hyprland.conf`)
-5. Copies `hypr/quickshell.lua` (keybinds, blur, animations, scale) into `~/.config/hypr` and adds `require("quickshell")` to your `hyprland.lua`. For niri it copies `niri/quickshell.kdl` (keybinds, the wallpaper's colours) and includes it at the end of your `config.kdl`
+4. Creates the data directories (`~/Pictures/wallpapers`, `~/Pictures/screenshots`, `~/Videos/recordings`, …), links `setwall` into `~/.local/bin` (unless you have one), creates the shell's own matugen config, `~/.config/nirvana-shell/matugen.toml`, and creates your settings files from `defaults/` (see [Your settings](#your-settings))
+5. Installs a starter config for a compositor that has none yet: for Hyprland `hyprland.lua` with `quickshell.lua` (blur, animations, scale) and the shell's screen-share picker, for niri `config.kdl` with `quickshell.kdl` (the wallpaper's colours). Then it has the compositor check it (`Hyprland --verify-config`, `niri validate`): if that finds an error, the installer says so, says how to undo the run, and exits with 1. So does every later run, until the config passes or the run is undone. If the compositor isn't installed, the check waits, with a reminder, for the first run that finds it. A config of your own is left alone: see [With your own config](#with-your-own-config)
 6. Generates the notes drawer's IPC command list and asks for a GitHub username for the contributions widget
 
 Run it as your normal user, not root; it calls `sudo` itself, for `pacman` only. Each step's folders are checked again right before it's made, after you've agreed to the plan.
@@ -77,7 +77,8 @@ Run it as your normal user, not root; it calls `sudo` itself, for `pacman` only.
 #### Your files are kept safe
 
 - Existing files and symlinks are never written through, nor replaced: a config of yours that's a symlink (into a dotfiles repo, say), a dangling one, or one inside a symlinked folder (`~/.config/hypr` → somewhere else) is left exactly as it is, and the plan tells you what to add to it yourself.
-- Files it does change (adding `require("quickshell")` to your `hyprland.lua`, say) are copied into a backup first, the copy checked, then the new version written next to the original and renamed over it, so a file is never left half-written.
+- Your Hyprland, niri, matugen, kitty, cava and rofi configs are never changed, replaced or added to, by a first install, a reinstall or an upgrade. The starters go only where a compositor's config folder is missing or empty. Nothing is written to those folders while the shell runs either, unless you save a key in the keybinds manager.
+- The files of its own that it does change (adding a template to `~/.config/nirvana-shell/matugen.toml`, say) are copied into a backup first, the copy checked, then the new version written next to the original and renamed over it, so a file is never left half-written.
 - Each run that changes anything gets a backup folder of its own, private to you, in `~/.local/state/nirvana-shell/backups/<time>-<random>/`. Its `journal.tsv` records each step before it's made and again once it's done (the installer's revision and checksum, each path, what was there before and after), next to the copies; `RESTORE.txt` says how to undo the run.
 - Only one install, update or restore runs at a time.
 - If a run is stopped part-way (killed, Ctrl+C, a crash), the next one says so and won't go ahead until you've restored it (`--restore` then knows what was done), or removed its folder yourself. That's recovery from the installer being stopped. A power cut usually recovers the same way, but isn't guaranteed to: the journal and backup copies are flushed to disk before each change, but a file system may still lose the last renames in a crash.
@@ -159,13 +160,13 @@ One shell runs on both. `services/Compositor.qml` tells which it's on and gives 
 |---|---|---|
 | Workspaces (disc, edge line) | Any number, made by going to them | Those on the focused screen, with niri's empty last one |
 | Hovering a workspace on the disc | Live window pictures | Its columns, with the apps' icons |
-| ALT + TAB | The panorama or the window grid | niri's overview |
+| `qs ipc call expose toggle` | The panorama or the window grid | niri's overview |
 | The Customizer's *Windows* and *Panorama* chapters | Yes | No: niri takes its options only from its config |
 | Desktop themes | Shell, wallpaper layer, widgets, lock screen, window borders and corners, screen effect | The same without the windows and the screen effect |
 | Keybinds manager | Yes | niri's own hotkey list |
 | Screen-share picker | The shell's, through Hyprland's portal | The GNOME portal's |
 | Night light | `hyprsunset` | `gammastep` |
-| Border colours from the wallpaper | `hypr/colors.lua` | `niri/colors.kdl` |
+| Border colours from the wallpaper | `hypr/colors.lua` | `nirvana-shell/niri-colors.kdl` |
 
 ### Updating
 
@@ -205,12 +206,14 @@ What you change in the shell is saved to files inside the config folder, which g
 
 A new install starts from the copies in `defaults/`: the installer creates any of these files that's missing from there, so deleting one resets that setting on the next `./install.sh`.
 
-The same goes for the files outside `quickshell/` that each install owns. They're created once from `dotfiles-defaults/` in the repo and never updated afterwards:
+The files outside `quickshell/` are created once, from `dotfiles-defaults/` in the repo, and never updated afterwards. Those of an app are created only if it has no config yet:
 
 | File | Holds |
 |---|---|
 | `hypr/hyprland.lua`, `niri/config.kdl` | Your Hyprland and niri configs (the repo's copies are only starting points) |
-| `hypr/colors.lua`, `hypr/colors.conf`, `niri/colors.kdl`, `kitty/colors.conf`, `rofi/colors.rasi`, `cava/config` | Colours written by matugen on every wallpaper change |
+| `nirvana-shell/matugen.toml` | The shell's own matugen config: what a new wallpaper recolours |
+| `nirvana-shell/niri-colors.kdl` | niri's colours, written by matugen with every new wallpaper. The niri starter includes it |
+| `hypr/colors.lua`, `hypr/colors.conf`, `kitty/colors.conf`, `rofi/colors.rasi`, `cava/config` | Colours the starters use. They keep the ones they come with |
 
 #### `--copy` installs
 
@@ -218,20 +221,45 @@ The same goes for the files outside `quickshell/` that each install owns. They'r
 
 ### After installing
 
-1. If the installer made your `hyprland.lua` or `config.kdl`, it starts the shell already. With a config of your own, start it from there. In Hyprland's:
-   ```lua
-   hl.on("hyprland.start", function()
-       hl.exec_cmd("qs")
-   end)
-   ```
-   Then log into Hyprland, or run `hyprctl reload`. In niri's `config.kdl`:
-   ```kdl
-   spawn-sh-at-startup "exec ~/.config/quickshell/scripts/qs-nothp qs"
-   ```
+1. If the installer made your `hyprland.lua` or `config.kdl`, log in: it starts the shell already. Otherwise see [With your own config](#with-your-own-config).
 2. Put a wallpaper in `~/Pictures/wallpapers` and run `setwall <file>` — it sets the wallpaper and generates the colour scheme with matugen.
 3. Panels are sized for monitor scale `1`; the installer warns if a monitor uses another scale.
 4. Change the GitHub widget's user later with `qs ipc call github setUser <name>` (an empty string disables it).
 5. Anime, Manga, Novel, Aikira and Spotify Lyrics need their backends set up — see [Media Features](#media-features) and [AI Chat](#ai-chat), or run the installer with `--extras` for the venvs and Go.
+
+#### Keys in a new config
+
+The starters turn on only these keys. The rest are in the same file, commented out.
+
+| Key | Action |
+|---|---|
+| SUPER + Q, C | Terminal; close the window |
+| SUPER + R | Launcher |
+| SUPER + V, F | Float the window; fullscreen |
+| SUPER + arrows | Move the focus |
+| SUPER + 1–0, SUPER + SHIFT + 1–0 | Go to a workspace; send the window there |
+| SUPER + left or right mouse button | Move or resize the window |
+| Print, SHIFT + Print, CTRL + Print | Screenshot of the screen; of an area; of an area, to the clipboard. On niri, ALT + Print takes the window |
+| Volume, brightness and media keys | As labelled |
+| SUPER + M | Leaves the session. **Hyprland quits at once, without asking**, and unsaved work is lost; niri asks first |
+| SUPER + Escape (niri) | Gets the keys back from an app that has taken them all |
+
+Hyprland screenshots don't work yet in this preview: the script needs `grimblast`, which isn't installed.
+
+#### With your own config
+
+A compositor's config counts as yours if there's anything at all in `~/.config/hypr` or `~/.config/niri` before the install, even without a main config. Both compositors write a config the first time they start, so having logged in once is enough. The installer adds no keys, blur, animations, monitor rules or screen-share picker to it.
+
+- **Start the shell** from it. In `hyprland.lua`: `hl.on("hyprland.start", function() hl.exec_cmd("qs") end)`. In niri's `config.kdl`: `spawn-at-startup "qs"`. Start it from the compositor, not over SSH or from another terminal session, so that it can tell which compositor it's on.
+- **Keys** are optional. Without any, the bar's buttons open the launcher, the settings and the power menu, and the edge line's *System* tab opens the wallpaper picker. To add some, copy them from [`references/`](references/README.md).
+- **To use the starter instead**, move your `~/.config/hypr` or `~/.config/niri` away and run the installer again.
+- **An earlier version's setup** is kept as it is: a `quickshell.lua` or `quickshell.kdl` it installed still binds the shell's old keys. Delete the binds in it if you don't want them. Its niri colours, `niri/colors.kdl`, aren't updated any more: include `~/.config/nirvana-shell/niri-colors.kdl` instead to have them follow the wallpaper.
+
+#### Colours for your other apps
+
+The shell runs matugen with its own config, so a new wallpaper recolours the shell and leaves your other apps, and your own `~/.config/matugen`, alone. To have them follow the wallpaper too, see [`references/matugen.toml`](references/matugen.toml).
+
+That config is `~/.config/nirvana-shell/matugen.toml`. If it's missing or isn't valid, a new wallpaper makes no colours and says why in the shell's log (`qs log`); your own config is never used in its place. Run the installer again to make a missing one. After updating a checkout from before this version, run the installer once for the same reason.
 
 ---
 
@@ -252,7 +280,7 @@ Services that own a Python process launch it on startup; no separate daemon mana
 
 ## Customizer
 
-`modules/customizer/` — **SUPER + I** (or `qs ipc call customizer toggle`). Everything that can be set, bound as a book in the desktop theme's own manner: Sekiro's black lacquer with red-edged pages, Cathedral's vellum Book of Hours, Broadsheet's style book on newsprint, a man page for Mainframe, a palm-leaf shastra for Devaloka… It opens on its cover, which swings over as the book comes to the middle of the screen. Each spread pairs a **plate** on the left, a live figure of what's being set (the real bar, the real workspace disc, your windows tiled with your gaps, the themes on a shelf…) that lights whatever the pointer is on opposite, with the **settings** on the right; pages are numbered in Roman numerals at their foot.
+`modules/customizer/` — the gear on the bar, or `qs ipc call customizer toggle`. Everything that can be set, bound as a book in the desktop theme's own manner: Sekiro's black lacquer with red-edged pages, Cathedral's vellum Book of Hours, Broadsheet's style book on newsprint, a man page for Mainframe, a palm-leaf shastra for Devaloka… It opens on its cover, which swings over as the book comes to the middle of the screen. Each spread pairs a **plate** on the left, a live figure of what's being set (the real bar, the real workspace disc, your windows tiled with your gaps, the themes on a shelf…) that lights whatever the pointer is on opposite, with the **settings** on the right; pages are numbered in Roman numerals at their foot.
 
 Turn pages at their lower corners, by the thumb-index tabs on the book's edges (chapters you've passed stand out on the left, those ahead on the right), from the contents, or with ← → / PgUp PgDn, 1–9 for a chapter and Home for the contents; the ribbon brings you back to the contents and Esc closes the book. A jump of several pages riffles through them.
 
@@ -284,7 +312,7 @@ Window settings are applied with `hyprctl eval` after the desktop theme's own ov
 
 - **Widgets:** drag one onto another to group them, or into a gap to move it. `qs ipc call barLayout reset` restores the default order.
 - **Form** (`services/StripShape.qml`, `components/StripBand.qml`, `StripDrawer.qml`, `StripDivider.qml`; the frame: `modules/bar/BarFrame.qml`, `components/FramePiece.qml`): *Pills* puts each widget in a container of its own over the wallpaper, a group of them in a tray. *One strip* makes the bar and the panels that hang from it one surface. The strip is a band of the containers' colour flush to its edge; at its ends it turns down into the screen's sides. The system, media and updates panels, the calendar and a tray app's right-click menu are drawers of it: the same colour, unfolding out of its inner edge through fillets, and the theme's hairline runs along the strip, down each fillet and round the drawer without a break. A drawer that would come out too near either end of the bar (the calendar under a clock at the left, the updates panel and tray menus at the right) sits in that corner instead, joined to the screen's side as well. The fillets and corners are the desktop theme's: curves for the round themes, cuts for HUD, Neon Noir and Sekiro, steps for Art Deco, square for Mainframe, Broadsheet and Siege; along the straight stretches run Broadsheet's rules, Observatory's graduation, Devaloka's temple border, Abyss's light, Siege's battlements or Grimoire's thorns, and Wasteland bolts the ends. The widgets lie flat on it: each icon in the theme's accent (or the wallpaper's, whichever reads) before its value in the text's colour, washed in that colour under the pointer when they do something, a mark between islands (none inside a group). With transparency the strip fades as set and its drawers no further than readable. *Floating* is that same surface as a pill of its own: clear of the screen's edge and standing in from its sides (20 px unless set otherwise, the windows' outer gap in `hypr/hyprland.lua`; the rule under the form sets it, with a tick where your windows stand), its four corners the theme's (round, cut, stepped or square) and the hairline all the way round it. The widgets lie flat on it and the panels are drawers of it as on the strip; one that would come out too near an end of the bar sits flush with the pill's end instead, the pill's end running straight on down its side. *Framed* is the strip with the same band carried on round the rest of the screen (10 px thick unless set otherwise; the rule under the form sets it, 2 to 42 px): its ends turn down into the frame's sides instead of the screen's, and the frame's far side turns up into them, so the desktop sits in one surface of the strip's colour and transparency with the theme's inner corners, its hairline and trim (Broadsheet's rules boxing the screen like a page, Siege's battlements all round, Observatory's graduation…) running all the way round. The frame reserves its room on those edges, so windows tile inside it, the outer gap clear of it, and so does everything that keeps clear of the bar (the edge line lives along its inner side, the GitHub popout and notes drawer come out of it). A drawer in the bar's corner lies against the frame's side and joins it through a fillet of its own, the hairline going on down the frame below it. The frame's pieces are thin surfaces of their own on the Bottom layer, under every panel, and never take the pointer, so the edge strips work through them. Chapter II, § 2 of the [Customizer](#customizer), or `qs ipc call barSettings setStyle pills|strip|floating|frame` (`toggleStyle` goes round them), `setInset <px>` and `setFrame <px>`.
-- **Settings** (chapter II of the [Customizer](#customizer), `services/BarSettings.qml`): the gear on the bar or **SUPER + B** opens the book there. Show or hide any widget (the gear, media pill, tray and pet too; hidden ones keep their place), from tick boxes or by clicking them on the plate of the bar over your wallpaper. Choose its form: pills, one strip, floating or framed. Colour the containers from the wallpaper (a tone of matugen's scheme, *Default* being the usual look) or with a picker (saturation/brightness square, hue strip, hex code, swatches), and the text the same way, with a readability check. Transparency fades the containers but never the text; an outline helps them read when they're faint. Also the bar's edge and its widgets back in order. The **Widths** spread sets each container's width (Auto fits its text, a slider sets any width, *All of them* sets them all at once); text that no longer fits is cut short with "…" and scrolls through like the media pill's title, on hover, all the time or never, slow, steady or brisk. Widths apply while the bar lies along the top or bottom. Everything applies live and is saved to `barsettings.json`.
+- **Settings** (chapter II of the [Customizer](#customizer), `services/BarSettings.qml`): the gear on the bar opens the book there. Show or hide any widget (the gear, media pill, tray and pet too; hidden ones keep their place), from tick boxes or by clicking them on the plate of the bar over your wallpaper. Choose its form: pills, one strip, floating or framed. Colour the containers from the wallpaper (a tone of matugen's scheme, *Default* being the usual look) or with a picker (saturation/brightness square, hue strip, hex code, swatches), and the text the same way, with a readability check. Transparency fades the containers but never the text; an outline helps them read when they're faint. Also the bar's edge and its widgets back in order. The **Widths** spread sets each container's width (Auto fits its text, a slider sets any width, *All of them* sets them all at once); text that no longer fits is cut short with "…" and scrolls through like the media pill's title, on hover, all the time or never, slow, steady or brisk. Widths apply while the bar lies along the top or bottom. Everything applies live and is saved to `barsettings.json`.
 - **Updates:** the count of pending repository updates (`checkupdates`, from pacman-contrib) and AUR updates (`yay -Qua` or `paru -Qua`, if either is installed), checked every 30 minutes without a password. The panel says when a check failed or couldn't run, rather than showing zero. **Update all** is always a full system upgrade (`yay -Syu`, `paru -Syu`, or `sudo pacman -Syu`), never some packages only, and it runs in your terminal (`$TERMINAL`, else `xdg-terminal-exec`, else the first common one installed) so that you see every prompt and error; the count is checked again when that window closes. One upgrade runs at a time, and only one asked for just now (each Update all gives the window a token for a single run, which lapses after 30 seconds). With a systemd user session it runs in a scope of its own, so stopping the terminal's unit doesn't stop it too; if there's no scope to be had, the window asks before going on without one. Closing the window still hangs up the package manager, so the window says not to until it has finished. The panel says when there's nothing to upgrade with (no sudo, yay or paru). On Omarchy the widget is hidden and packages are left to Omarchy's own update. All of it is `scripts/system-upgrade`; its tests, with mock package managers, are `tests/system-upgrade.sh` and `node tests/updates-service.js`.
 - **Panels:** the clock opens the calendar, the CPU widget the system panel, Wi-Fi and Bluetooth the network panel, the media pill the media panel and the updates count the updates panel, on a click or, if set so in the Customizer, when the pointer rests on the widget.
 - **Edge:** drag an empty stretch of the bar towards another edge and let go to move it there. On the left or right edge it stands on end and each widget shows a compact upright face. Panels that hang from the bar follow it.
@@ -302,7 +330,7 @@ Window settings are applied with `hyprctl eval` after the desktop theme's own ov
 - **Open:** click it and it opens into **one popout**. On the screen's bare border it comes out of the border: flush with the edge and flared into it (the bubble of `components/Popout`, whose new `alwaysBubble` and `cornerRadius` keep it a bubble in every theme, with the theme's own far corners), sliding out from under the edge. Along the bar's inner side it's a box in the desktop theme's frame instead. The line stretches along the border into its **strip** — the workspaces (click a dot, or scroll), the time, the **tabs**, and at the far end *Arrange the tabs*, the launcher, the power menu and minimal mode — and the tab that's chosen stands beside it with all of its panels open at once, laid out together like a collage: side by side, or one over another, whichever wastes least room for the panels' usual sizes and stays low along a flat border or narrow up a standing one. Worked out from their usual sizes, it keeps its shape while what they show comes and goes (a panel just grows or shrinks in its place). Another tab (a click, the wheel over the strip, Tab, or 1–9) and the popout takes that tab's shape.
 - **Arranging a tab:** the strip's *Arrange* button puts a card over each panel. Carry one onto another panel's edge and it goes beside that one, on that side; onto the edge of the whole collage, and it goes beside all of them. Where it would land lights up as you carry it (red, and refused, when the popout wouldn't fit on the screen that way). The arrangement stays with the tab, in `edgeline.json`; *Automatic* gives the tab back the one worked out for it, and *Done* or Esc finishes. A panel added to an arranged tab later joins at its end; one taken out leaves it.
 - **Folding up:** a moment after the pointer leaves it (not while you're typing in it), on Esc, or with a click on the strip's bare stretch. Opened from the keyboard, it waits for the pointer a while longer. Dragging the strip's bare stretch moves it and opens it again where it lands.
-- **Minimal mode** (the last button on the strip, or **SUPER + SHIFT + \`**, the key under Esc): the bar, the workspace disc, the desktop widgets and the visualizer go away, windows take the bar's room, and the line does all of it. Its button brings them back.
+- **Minimal mode** (the last button on the strip, or `qs ipc call edgeLine minimal`): the bar, the workspace disc, the desktop widgets and the visualizer go away, windows take the bar's room, and the line does all of it. Its button brings them back.
 
 **Tabs** are groups of panels, set in the [Customizer](#customizer), chapter IX: carry a panel to another tab, onto the dotted line for a tab of its own, or onto the shelf to leave it out (five to a tab); rename a tab, change its glyph, reorder or remove it. They start as *Overview* (workspaces, calendar, notifications), *Connect* (Wi-Fi, Bluetooth, DNS, VPN), *Listen* (media, sound), *System* (system, tray, commands) and *Notes*; a panel added later joins the tab of the one it goes with (DNS and VPN: Wi-Fi's; Commands: System's) if there's room, or gets a tab of its own, rather than waiting unseen on the shelf. The panels are fixed, and made like the [Control Center](#control-center) (the theme's type, meters and wording: Cave Abode's jade slips and flying letters, Siege's dispatches and war drums, Neon Noir's `NET // ネット`…):
 
@@ -317,7 +345,7 @@ Window settings are applied with `hyprctl eval` after the desktop theme's own ov
 | DNS | Who answers the lookups on the connection in use: *Automatic* (the network's own), AdGuard, Cloudflare, Quad9, Google, or a server of your own typed under them (`dns.adguard.com`, `tls://…`, `https://…/dns-query`, addresses, `address#name`). A server is tried before it's used, and lookups through it once it is (it goes back to what was there if they fail); one that can't be reached says why under the list and in a notification, and so does DNS set here that stops answering later. Each network keeps its own |
 | Sound | Volume and outputs, brightness, the night light's warmth |
 | System | CPU, memory, heat, disk, uptime and the battery; buttons for the control center, wallpapers, themes, the Customizer, the clipboard, keybinds, the notepad and updates |
-| Notes | The notepad's notes (the ones **SUPER + N** pins on its board): write in one right there, start one, delete one |
+| Notes | The notepad's notes (the ones pinned on its board): write in one right there, start one, delete one |
 | Notifications | The list, with each app's buttons and replies, *Clear all* and do not disturb |
 | Tray | The tray's icons; a right click opens the app's menu inside the panel, submenus too |
 | Commands | The shell's IPC commands you pin, a tile each: a click runs it (`qs ipc call …`, as a keybind would) and the edge line folds; what a command gives back (`barLayout edge` → `top`) or why it couldn't run shows under the tiles. *Add* lists every command the running shell takes (`qs ipc show`, plus any the installer found whose part of the shell isn't loaded just now), searchable and grouped by target; a click pins one, and one that takes arguments asks for them (checked against their types) and a name for its tile first. Carry a tile to reorder, right-click to rename it, its × unpins it. Kept in `edgecommands.json` |
@@ -326,7 +354,8 @@ Window settings are applied with `hyprctl eval` after the desktop theme's own ov
 
 Settings are kept in `edgeline.json`: where it is, its tabs, the tab it opens on, minimal mode, `peek` (the pill on hover), `closeOnLeave` and `closeDelay` (ms), `length` (px).
 
-**Keys:** **SUPER + \`** opens or folds it, **SUPER + SHIFT + \`** toggles minimal mode.  
+**Optional keys** ([`references/`](references/README.md)): one opens or folds it, one toggles minimal mode.
+
 **IPC:** `qs ipc call edgeLine toggle|open|close`, `tab <n>` (from 1), `panel <workspaces|calendar|media|wifi|bluetooth|dns|vpn|sound|system|notes|notifications|tray|commands>` (the tab it's in), `minimal`, `setMinimal <bool>`, `place <top|bottom|left|right> <0-1>`, `enable|disable`, `reset`
 
 ---
@@ -356,7 +385,7 @@ From the top:
 
 `modules/launcher/` (`LauncherWindow.qml`, `LauncherStyleSwitch.qml`; the wheel: `LauncherDial.qml`, `DialApp.qml`, `DialFace.qml` and one `*Face.qml` per theme; `LauncherStage.qml` under the other two; the trie: `LauncherTrie.qml`, `TrieNode.qml`, `AppTrie.js`; the catalogue: `LauncherCatalogue.qml`, `CatalogueCard.qml`)
 
-Opens with **SUPER+R**, by hovering the **left 2 px edge** of the screen (bottom 600 px), or via IPC. It comes in three forms; **Ctrl+Tab** inside steps through them (or the names at its top right, or the customizer's chapter I), and what's typed carries over. The choice is kept in `~/.config/quickshell/launcher.json`.
+Opens with **SUPER + R** in the starter configs, by its button on the bar, by hovering the **left 2 px edge** of the screen (bottom 600 px), or via IPC. It comes in three forms; **Ctrl+Tab** inside steps through them (or the names at its top right, or the customizer's chapter I), and what's typed carries over. The choice is kept in `~/.config/quickshell/launcher.json`.
 
 **The wheel.** A great wheel rolls out of the left edge with the apps riding its rim. Turning it brings an app to the pointer at three o'clock, where it swells and its name is set large beside it in the theme's display face, with what it is, whether it runs in a terminal, and its actions. The wheel's face is the desktop theme's own object, and its pointer reaches across to the name:
 
@@ -479,13 +508,13 @@ The volume and brightness OSD, at the bottom centre (above a bottom bar) on the 
 
 `modules/keybinds/KeybindsPanel.qml` + `services/Keybinds.qml` + `scripts/keybinds.py`
 
-Every Hyprland bind in `~/.config/hypr/*.lua` (`hyprland.lua`, `quickshell.lua`, …), on a drawn keyboard and in a list, to add, change and delete. **SUPER + /** opens it.
+Every Hyprland bind in `~/.config/hypr/*.lua` (`hyprland.lua`, `quickshell.lua`, …), on a drawn keyboard and in a list, to add, change and delete. The edge line's *Keys* button (System tab) opens it. It changes a file only when you save or undo.
 
 - **The keyboard** shows one modifier layer at a time: the keys bound with those modifiers held light up in their action's colour, with the app's own icon on a launcher's key and the number on a workspace's. Pick the layer with the chips above it, by clicking the modifier keys, or peek by holding the real ones. Media keys and the mouse (buttons and scroll) have a row underneath. Two binds on one key get a red dot.
 - **The list** keeps the config's own grouping: each heading is the comment above a group of binds. A loop's binds (the workspaces 1–10) share a row and are read-only, since changing them means changing the loop.
 - **Hover** a key or a row to see what it runs, where it's written (`file:line`) and its options; **click** a free key to bind it; **double-click** a bind to edit it.
 - **The editor** takes the shortcut by recording it (Hyprland steps aside into an empty submap meanwhile, so the keys you press don't fire their binds; Escape or 15 s leave it), by clicking a key on the keyboard, or from the modifier toggles. Anything already on that combo is named, and can be replaced. The action is a command (with your installed apps and common media/screenshot commands to hand), one of the shell's panels (from `ipc-commands.json`), a window or workspace action, or any Lua dispatcher. Options are Hyprland's bind flags (lock screen, repeat, on release, …) and an optional label (`description`). The line it'll write shows as you go.
-- **Saving** rewrites only what changed on the line and keeps the rest as written (`mainMod ..`, variables such as `terminal`, alignment, other options). New binds go under the heading that suits them; that's adjustable. Before anything is written, the change goes through `luac -p` and a dry run of the config, and the running Hyprland builds the new action once to check it. The old file is kept in `~/.cache/quickshell/keybinds/` (the last 30 per file). Hyprland's own file watch reloads it; if Hyprland then reports a config error it didn't have before, the file is put back. **Undo** (in the toast, or Ctrl+Z) restores the previous version, but not over edits made since.
+- **Saving** rewrites only what changed on the line and keeps the rest as written (`mainMod ..`, variables such as `terminal`, alignment, other options). New binds go into `hyprland.lua`, under the heading that suits them; both are shown, and adjustable. Before anything is written, the change goes through `luac -p` and a dry run of the config, and the running Hyprland builds the new action once to check it. The old file is kept in `~/.cache/quickshell/keybinds/` (the last 30 per file). Hyprland's own file watch reloads it; if Hyprland then reports a config error it didn't have before, the file is put back. **Undo** (in the toast, or Ctrl+Z) restores the previous version, but not over edits made since.
 
 Keys: `/` search, `N` new bind, `Enter` edit and `Delete` delete the selected bind, `Ctrl+Z` undo, `Esc` back out. Reading the config runs it in a sandbox (`scripts/keybinds-probe.lua`, with Lua 5.5 like Hyprland): a stand-in `hl` records the binds, and nothing the config does is carried out.
 
@@ -517,7 +546,7 @@ Shots are saved in `~/Pictures/screenshots` as `screenshot_<date>_<time>.png` (s
 
 `scripts/screenrecord` + `services/ScreenRecord.qml`
 
-Record from the edge line's pill, the System panel's *Screen* tab, or ALT + R in the starter configs (ALT + R again, or ALT + SHIFT + R, stops it; through `qs ipc call screenRecord`, so the key keeps to the same sound switch): the focused monitor until you stop it, saved to `~/Videos/recordings` as `recording_<date>_<time>.mp4` (or set `RECORDING_DIR`). Both have the **system sound** switch: on (the default), the recording takes what the default output plays, through its monitor source; off, it's silent. It's for the next recording, and is kept in `screenrecord.json`. A notification says where the video went (click it, or **Play**, to watch it; **Show in folder**), or why nothing was recorded; one whose sound source can't be opened is recorded without it, and says so.
+Record from the edge line's pill, the System panel's *Screen* tab, or with `qs ipc call screenRecord toggle` (again, or `stop`, stops it; the starter configs have optional keys for both): the focused monitor until you stop it, saved to `~/Videos/recordings` as `recording_<date>_<time>.mp4` (or set `RECORDING_DIR`). Both have the **system sound** switch: on (the default), the recording takes what the default output plays, through its monitor source; off, it's silent. It's for the next recording, and is kept in `screenrecord.json`. A notification says where the video went (click it, or **Play**, to watch it; **Show in folder**), or why nothing was recorded; one whose sound source can't be opened is recorded without it, and says so.
 
 wf-recorder only records sound it's given a source for (`-a`), which is why recordings from the old Record button had no sound at all.
 
@@ -593,7 +622,7 @@ Clipboard history isn't collected in this preview: the shell only does so in its
 
 ## Power Menu
 
-`modules/power/` — **SUPER + P**. Lock, sleep, log out, restart and shut down, staged in the desktop theme's own world: one scene per theme (`<Name>Power.qml`, built on `PowerScene`; `PlainPower` without a theme). The screen is grabbed as it opens, so each scene grows out of the desktop and shrinks back into it.
+`modules/power/` — the power button on the bar, or `qs ipc call powerMenu toggle`. Lock, sleep, log out, restart and shut down, staged in the desktop theme's own world: one scene per theme (`<Name>Power.qml`, built on `PowerScene`; `PlainPower` without a theme). The screen is grabbed as it opens, so each scene grows out of the desktop and shrinks back into it.
 
 | Theme | The menu | Shutting down |
 |---|---|---|
@@ -907,25 +936,27 @@ All panels are controlled through Quickshell's `IpcHandler` system. Use `qs ipc 
 | `controlCenter` | `qs ipc call controlCenter changeVisible` | Left slide-in |
 | `notifications` | `qs ipc call notifications toggleDnd` | Do not disturb (`setDnd <bool>`, `clear`) |
 | `nightLight` | `qs ipc call nightLight toggle` | Night light via hyprsunset, or gammastep on niri (`setTemperature <kelvin>`) |
-| `networkPanel` | `qs ipc call networkPanel changeVisible [wifi\|bluetooth]` | Bottom-right panel |
+| `networkPanel` | `qs ipc call networkPanel changeVisible <wifi\|bluetooth>` | Bottom-right panel; the tab must be given |
 | `clipboardManager` | `qs ipc call clipboardManager changeVisible` | Centered overlay |
-| `powerMenu` | `qs ipc call powerMenu toggle` | Power menu, staged by the desktop theme (SUPER + P) |
+| `powerMenu` | `qs ipc call powerMenu toggle` | Power menu, staged by the desktop theme |
 | `ollamaChat` | `qs ipc call ollamaChat changeVisible` | Centered panel |
 | `aikiraChat` | `qs ipc call aikiraChat changeVisible` | Centered panel |
 | `launcherWindow` | `qs ipc call launcherWindow toggle` | Left-edge launcher (`style dial\|trie\|catalogue`, `cycleStyle`) |
 | `wallpaper` | `qs ipc call wallpaper toggle` | Wallpaper picker (swatch deck) |
 | `visBottom` | `qs ipc call visBottom toggle` | Full-screen CAVA visualizer |
-| `keybinds` | `qs ipc call keybinds toggle` | Keybinds manager (SUPER + /); on niri, its list of hotkeys |
-| `customizer` | `qs ipc call customizer toggle` | The Customizer (SUPER + I); `open <chapter>` (`edgeline`, `edgeTabs`, …), `close` |
+| `keybinds` | `qs ipc call keybinds toggle` | Keybinds manager; on niri, its list of hotkeys |
+| `customizer` | `qs ipc call customizer toggle` | The Customizer; `open <chapter>` (`edgeline`, `edgeTabs`, …), `close` |
 | `windowLook` | `qs ipc call windowLook set <option> <value>` | Hyprland window settings, not on niri (`reset <option>`, `resetAll`, `get <option>`) |
-| `barSettings` | `qs ipc call barSettings toggle` | The Customizer at the bar (SUPER + B) |
+| `barSettings` | `qs ipc call barSettings toggle` | The Customizer at the bar |
 | `screenshot` | `qs ipc call screenshot last` | The newest screenshot in the editor (`edit <file>` for any image) |
 | `screenRecord` | `qs ipc call screenRecord toggle` | Records the screen, with the system sound if it's on (`start`, `stop`, `sound <true\|false>`, `status`) |
 | `sharePicker` | `qs ipc call sharePicker open <socket>` | The screen-share picker, for `scripts/share-picker` (to try it: `scripts/share-picker --preview`) |
-| `panorama` | `qs ipc call panorama overview` | The panorama's overview (ALT + TAB opens it through `expose`); `close`, `go <id>`, `turn <±n>`, `pick`, `switching panorama\|hyprland\|off`, `transitions on\|off\|toggle`, `view panorama\|grid`, `state` |
-| `edgeLine` | `qs ipc call edgeLine toggle` | The edge line (SUPER + \`); `open`, `close`, `tab <n>`, `panel <id>`, `minimal`, `setMinimal <bool>`, `place <edge> <0-1>`, `enable`, `disable`, `reset` |
+| `panorama` | `qs ipc call panorama overview` | The panorama's overview (`expose toggle` opens it too); `close`, `go <id>`, `turn <±n>`, `pick`, `switching panorama\|hyprland\|off`, `transitions on\|off\|toggle`, `view panorama\|grid`, `state` |
+| `edgeLine` | `qs ipc call edgeLine toggle` | The edge line; `open`, `close`, `tab <n>`, `panel <id>`, `minimal`, `setMinimal <bool>`, `place <edge> <0-1>`, `enable`, `disable`, `reset` |
 
 ### Example Hyprland keybindings
+
+None of these is set up for you. A ready-made set, in Hyprland's Lua and in niri's format, is in [`references/`](references/README.md). In the older `hyprland.conf`:
 
 ```ini
 bind = $mod, A, exec, qs ipc call animePlayer toggle
