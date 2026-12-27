@@ -149,14 +149,14 @@ Card {
         }
     }
 
-    // Where a new bind goes: the shell's file for a shell panel, and the
-    // heading whose binds share its modifiers (ALT + … under the ALT apps).
+    // Where a new bind goes: hyprland.lua (the editor shows the file, and
+    // another can be chosen), under the heading whose binds share its
+    // modifiers (ALT + … under the ALT apps).
     function suggestWhere() {
         if (bind || whereTouched)
             return;
         const files = Services.Keybinds.files;
-        const shellFile = files.find(f => f.name === "quickshell.lua");
-        const target = preset === "ipc" && shellFile ? shellFile : files.find(f => f.name === "hyprland.lua") ?? files[0];
+        const target = files.find(f => f.name === "hyprland.lua") ?? files[0];
         if (!target) {
             file = "";
             section = "";

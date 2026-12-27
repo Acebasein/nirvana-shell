@@ -1,0 +1,43 @@
+#nirvana-shell-journal	1
+#created	2026-12-27T00:06:45Z
+#installer	8f6b0d1	fdf6b836f21a957810bef25c2553b97c2d075a77ad0a7b4b8a4959468264646c
+#source	@HOME@/nirvana-shell/quickshell
+#home	@HOME@
+#options	--yes --compositor both --github someone
+intent	1	dir	@HOME@/.config/matugen/templates	missing	dir	-
+done	1	ok
+intent	2	copy	@HOME@/.config/matugen/templates/quickshell.json.hbs	missing	file:644:86d4a8439291287a628584b9f44882569853f151f3f9f4a64096bc778779fd09	-
+temp	2	@HOME@/.config/matugen/templates/.quickshell.json.hbs.nirvana-d6o3wUNH	file:600:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+temp	2	@HOME@/.config/matugen/templates/.quickshell.json.hbs.nirvana-d6o3wUNH	file:644:86d4a8439291287a628584b9f44882569853f151f3f9f4a64096bc778779fd09
+done	2	ok
+intent	3	replace	@HOME@/.config/hypr/quickshell.lua	file:644:b422477a2bf9ac869690c070249f457f00b8ed637578bb8498ad154722a2d8d7	file:644:ea6e18e48d854900f0a06ad2f2115957a1f7f53a56434ba6aaf71341eba50d44	files/3
+temp	3	@HOME@/.config/hypr/.quickshell.lua.nirvana-jrPVlyJi	file:600:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+temp	3	@HOME@/.config/hypr/.quickshell.lua.nirvana-jrPVlyJi	file:644:ea6e18e48d854900f0a06ad2f2115957a1f7f53a56434ba6aaf71341eba50d44
+done	3	ok
+intent	4	append	@HOME@/.config/hypr/hyprland.lua	file:644:5b5d2c16200ee9707dce2478c1d977ce27609f82ff4baee64da6e218027e2cb2	file:644:c17cb77531c5593b2e6b78e11f20bff0e5d13fe3021dce49c70b4d743c6120e6	files/4
+temp	4	@HOME@/.config/hypr/.hyprland.lua.nirvana-00unKNdp	file:600:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+temp	4	@HOME@/.config/hypr/.hyprland.lua.nirvana-00unKNdp	file:644:c17cb77531c5593b2e6b78e11f20bff0e5d13fe3021dce49c70b4d743c6120e6
+done	4	ok
+intent	5	replace	@HOME@/.config/niri/quickshell.kdl	file:644:ebe09a40dee79d3677a58e3e4718d73724fdc3d61e046fdda3c824a654a19ba1	file:644:3431efdc576a0072c71de890c71ebff61eab6b3abe96c62fd9acfd4ccad97922	files/5
+temp	5	@HOME@/.config/niri/.quickshell.kdl.nirvana-QFDVXqAP	file:600:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+temp	5	@HOME@/.config/niri/.quickshell.kdl.nirvana-QFDVXqAP	file:644:3431efdc576a0072c71de890c71ebff61eab6b3abe96c62fd9acfd4ccad97922
+done	5	ok
+intent	6	append	@HOME@/.config/niri/config.kdl	file:644:3fcdf782ecc5a16be020e00cf1b33d17364a44d3ea04ef069b32cd3813f27eba	file:644:4e9fa96d20ae4a4c45421223563eeb27f7f8e1e63438d40eb30bdf8394b11899	files/6
+temp	6	@HOME@/.config/niri/.config.kdl.nirvana-0d8AtMQG	file:600:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+temp	6	@HOME@/.config/niri/.config.kdl.nirvana-0d8AtMQG	file:644:4e9fa96d20ae4a4c45421223563eeb27f7f8e1e63438d40eb30bdf8394b11899
+done	6	ok
+intent	7	copy	@HOME@/.config/matugen/templates/niri.kdl	missing	file:644:80e7e8c23a645e0dfd810c02b49885e0967e54ed86bb914e448cd643214a913b	-
+temp	7	@HOME@/.config/matugen/templates/.niri.kdl.nirvana-ICgYh15R	file:600:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+temp	7	@HOME@/.config/matugen/templates/.niri.kdl.nirvana-ICgYh15R	file:644:80e7e8c23a645e0dfd810c02b49885e0967e54ed86bb914e448cd643214a913b
+done	7	ok
+intent	8	append	@HOME@/.config/matugen/config.toml	file:644:a11e9e5746f775b735b09d18d7edb13eb7774534146ed3e61d23ba11ce4ce396	file:644:594819730869ee434aef95195550bc5d6e0521786a2c90d43a6e9844220598aa	files/8
+temp	8	@HOME@/.config/matugen/.config.toml.nirvana-c6mWIuaU	file:600:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+temp	8	@HOME@/.config/matugen/.config.toml.nirvana-c6mWIuaU	file:644:594819730869ee434aef95195550bc5d6e0521786a2c90d43a6e9844220598aa
+done	8	ok
+intent	9	generate	@HOME@/nirvana-shell/quickshell/ipc-commands.json	file:644:1536ac83431792d4b7fb2fa0b430fc8e3bf72d2a419baec78e713ea27705b2b9	?	files/9
+done	9	ok	file:644:d274d411570c40ddba05c654be33e447345f0e18ece8ff023378fa352bbdaa76
+intent	10	replace_text	@HOME@/.local/share/quickshell/github.json	file:644:41cecf2c0480eb1b4302aeaa9ad4bf12d71e5c3412bbebac1ea350a73bfb7376	file:644:d1196b3ee8a0d98d925190161cfe38b1b50c168ca7102bd4cb8f1b01b986a9bf	files/10
+temp	10	@HOME@/.local/share/quickshell/.github.json.nirvana-3WehUyoE	file:600:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+temp	10	@HOME@/.local/share/quickshell/.github.json.nirvana-3WehUyoE	file:644:d1196b3ee8a0d98d925190161cfe38b1b50c168ca7102bd4cb8f1b01b986a9bf
+done	10	ok
+complete

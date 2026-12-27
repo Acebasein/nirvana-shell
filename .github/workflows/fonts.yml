@@ -12,14 +12,14 @@ name: Fonts
 
 on:
   push:
-    branches: [development, main]
+    branches: [development, main, alpha-stabilization]
     paths:
       - quickshell/fonts.txt
       - quickshell/install.sh
       - .github/scripts/check-fonts.sh
       - .github/workflows/fonts.yml
   pull_request:
-    branches: [development, main]
+    branches: [development, main, alpha-stabilization]
     paths:
       - quickshell/fonts.txt
       - quickshell/install.sh

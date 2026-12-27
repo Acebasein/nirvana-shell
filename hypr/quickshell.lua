@@ -1,7 +1,7 @@
 -- Quickshell integration, loaded from hyprland.lua via require("quickshell").
--- Holds only what the shell needs: keybinds, blur, animations and scale.
--- ~/.config/quickshell/scripts/gen-ipc-commands.py reads the binds here to
--- label the notes drawer's "IPC Toggle" entries with their keys.
+-- Holds only what goes with the starter hyprland.lua: scale, blur and
+-- animations. No keys: those are in hyprland.lua. The installer adds this
+-- file only together with that starter, never to a config of yours.
 
 ---------------
 ---- SCALE ----
@@ -76,27 +76,3 @@ hl.layer_rule({
     match   = { namespace = "^quickshell:(panels|osd|widget|cava|workspacedisc|edgeline|panorama)$" },
     no_anim = true,
 })
-
-
-------------------
----- KEYBINDS ----
-------------------
-
-local mainMod = "SUPER"
-
-hl.bind(mainMod .. " + R",         hl.dsp.exec_cmd("qs ipc call launcherWindow toggle"))
-hl.bind(mainMod .. " + A",         hl.dsp.exec_cmd("qs ipc call avatarPicker toggle"))
-hl.bind(mainMod .. " + P",         hl.dsp.exec_cmd("qs ipc call powerMenu toggle"))
-hl.bind(mainMod .. " + N",         hl.dsp.exec_cmd("qs ipc call notepad toggle"))
-hl.bind(mainMod .. " + W",         hl.dsp.exec_cmd("qs ipc call wallpaper toggle"))
-hl.bind(mainMod .. " + T",         hl.dsp.exec_cmd("qs ipc call cavaWidget edit"))
-hl.bind(mainMod .. " + space",     hl.dsp.exec_cmd("qs ipc call pet toggle"))
-hl.bind(mainMod .. " + I",         hl.dsp.exec_cmd("qs ipc call customizer toggle"))
-hl.bind(mainMod .. " + grave",     hl.dsp.exec_cmd("qs ipc call edgeLine toggle"))
-hl.bind(mainMod .. " + SHIFT + grave", hl.dsp.exec_cmd("qs ipc call edgeLine minimal"))
-hl.bind("ALT + TAB",               hl.dsp.exec_cmd("qs ipc call expose toggle"))
-hl.bind("ALT + SHIFT + N",         hl.dsp.exec_cmd("qs ipc call networkPanel changeVisible"))
-hl.bind("ALT + SHIFT + C",         hl.dsp.exec_cmd("qs ipc call controlCenter changeVisible"))
-hl.bind("ALT + H",                 hl.dsp.exec_cmd("quickshell -p ~/.config/quickshell/Lock.qml"))
-hl.bind("ALT + SHIFT + H",         hl.dsp.exec_cmd("qs ipc call lockscreen toggle"))
-hl.bind("ALT + SHIFT + W",         hl.dsp.exec_cmd("qs ipc call widgets toggle"))

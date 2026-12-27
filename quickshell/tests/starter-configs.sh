@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Tests for the starter compositor configs, dotfiles-defaults/hypr/hyprland.lua
-# and dotfiles-defaults/niri/config.kdl, together with the shell's own key
-# files (hypr/quickshell.lua, niri/quickshell.kdl) they load. Read-only:
-# everything it writes goes to a temporary folder.
+# and dotfiles-defaults/niri/config.kdl, together with the shell's own files
+# they load (hypr/quickshell.lua, niri/quickshell.kdl), and for the reference
+# files to copy keys from (quickshell/references). Read-only: everything it
+# writes goes to a temporary folder.
 #
 #     quickshell/tests/starter-configs.sh
 #     NIRVANA_STARTERS_STRICT=1 quickshell/tests/starter-configs.sh   (CI)
@@ -13,11 +14,17 @@
 #   - no clipboard history started at login;
 #   - SUPER + L (Mod+L) left free for screen locking;
 #   - nothing started at login but the shell;
+#   - the active keys are exactly the agreed basic ones (KEYS below), and the
+#     shell's own files bind none;
+#   - with every optional key of a starter turned on, none is bound twice,
+#     and each passes the checks on commands below; the reference files too;
+#   - what changes the compositor while the shell runs is off as shipped;
 #   - every program a key or autostart runs is in DEPS below, named in the
 #     starter's own comments, and installed by install.sh; every shell
 #     script one runs exists and is executable; every `qs ipc call TARGET
-#     FUNCTION` names a handler and function shell.qml has; nothing is
-#     started through os.execute or io.popen.
+#     FUNCTION` names a handler and function the shell has, with as many
+#     arguments as it takes (the commands in references/README.md too);
+#     nothing is started through os.execute or io.popen.
 # Evaluated checks, when the tools are there (all required when
 # NIRVANA_STARTERS_STRICT=1):
 #   - lua: the Hyprland config is run through scripts/keybinds-probe.lua,
@@ -26,7 +33,9 @@
 #     and every command it binds is one the text checks saw; and through
 #     tests/hypr-starts.lua, so every command it starts (as it loads, or in
 #     its callbacks) is one the text checks saw too;
-#   - niri: `niri validate` on the starter and the shell's key file;
+#   - Hyprland: `Hyprland --verify-config` on the starter, on it with every
+#     optional key on, and on the reference file (not as root: it refuses);
+#   - niri: `niri validate` on the same three;
 #   - no key bound twice in the niri files (text, always).
 # Seeding (that existing configs are never touched) is tested by
 # quickshell/tests/installer.sh, which runs the installer itself.
@@ -43,8 +52,18 @@ HYPR_START=$ROOT/dotfiles-defaults/hypr/hyprland.lua
 HYPR_SHELL=$ROOT/hypr/quickshell.lua
 NIRI_START=$ROOT/dotfiles-defaults/niri/config.kdl
 NIRI_SHELL=$ROOT/niri/quickshell.kdl
+HYPR_REF=$ROOT/quickshell/references/hyprland.lua
+NIRI_REF=$ROOT/quickshell/references/niri.kdl
+REF_DOC=$ROOT/quickshell/references/README.md
 MANIFEST=$ROOT/quickshell/dependencies.txt
 SCRIPTS=$ROOT/quickshell/scripts
+
+# The keys that are on in a new config: these, and no others.
+KEYS=(SUPER+{Q,C,R,V,F,M,LEFT,RIGHT,UP,DOWN} SUPER+{0..9} SHIFT+SUPER+{0..9}
+    PRINT SHIFT+PRINT CTRL+PRINT
+    XF86AUDIO{RAISEVOLUME,LOWERVOLUME,MUTE,NEXT,PREV,PLAY,PAUSE} XF86MONBRIGHTNESS{UP,DOWN})
+HYPR_KEYS=("${KEYS[@]}" SUPER+MOUSE:{272,273})
+NIRI_KEYS=("${KEYS[@]}" ALT+PRINT SUPER+ESCAPE)
 
 # What the keys and autostarts may run, and the package each comes from.
 # Each must be installed by install.sh (for its compositor). The shell's own
@@ -77,11 +96,11 @@ check() { # check NAME COMMAND...: ok if COMMAND succeeds
 }
 # Every tool it uses, so none missing can make a comparison come out equal.
 for c in awk grep sed sort uniq cut paste tr wc head tail cat cp mkdir find cmp stat readlink \
-    sha256sum xargs comm touch chmod ln realpath dirname env; do
+    sha256sum xargs comm diff touch chmod ln realpath dirname env; do
     command -v "$c" >/dev/null || cant "$c is not installed"
 done
 printf 'x\n' | grep -qP '\Qx\E' 2>/dev/null || cant "grep can't match Perl-style patterns (grep -P)"
-for f in "$HYPR_START" "$HYPR_SHELL" "$NIRI_START" "$NIRI_SHELL" "$MANIFEST"; do
+for f in "$HYPR_START" "$HYPR_SHELL" "$NIRI_START" "$NIRI_SHELL" "$HYPR_REF" "$NIRI_REF" "$REF_DOC" "$MANIFEST"; do
     [[ -r $f ]] || cant "$f not found"
 done
 
@@ -163,13 +182,21 @@ split_kdl() { # FILE PREFIX
     }' "$1"
 }
 
+# The starters with every optional key turned on, as someone would.
+sed -E 's/^-- (hl\.bind\()/\1/' "$HYPR_START" >"$W/all.lua"
+sed -E 's,^    // ([A-Za-z0-9+]+ [^{]*\{.*\})$,    \1,' "$NIRI_START" >"$W/all.kdl"
+
 split_lua "$HYPR_START" "$W/hs"
 split_lua "$HYPR_SHELL" "$W/hq"
+split_lua "$HYPR_REF" "$W/hr"
+split_lua "$W/all.lua" "$W/ha"
 split_kdl "$NIRI_START" "$W/ns"
 split_kdl "$NIRI_SHELL" "$W/nq"
+split_kdl "$NIRI_REF" "$W/nr"
+split_kdl "$W/all.kdl" "$W/na"
 slashdash_ok() {
     local p r=0
-    for p in ns:config.kdl nq:niri/quickshell.kdl; do
+    for p in ns:config.kdl nq:niri/quickshell.kdl nr:references/niri.kdl; do
         while IFS= read -r l; do echo "     ${p#*:}:$l: a /- before an argument or property"; r=1; done <"$W/${p%%:*}.bad"
     done
     return $r
@@ -272,8 +299,12 @@ kdl_commands() { # PREFIX NAME
 
 lua_commands "$W/hs" "hyprland.lua"
 lua_commands "$W/hq" "hypr/quickshell.lua"
+lua_commands "$W/hr" "references/hyprland.lua"
+lua_commands "$W/ha" "hyprland.lua, optional keys on"
 kdl_commands "$W/ns" "config.kdl"
 kdl_commands "$W/nq" "niri/quickshell.kdl"
+kdl_commands "$W/nr" "references/niri.kdl"
+kdl_commands "$W/na" "config.kdl, optional keys on"
 
 # The programs and scripts a shell command runs: "prog NAME" or
 # "script NAME" lines, or "bad WHY".
@@ -344,39 +375,63 @@ commands_ok() {
 echo "## Commands and their dependencies"
 before=$bad
 commands_ok "$W/hs" "hyprland.lua" HYPR_PKGS "$W/hs"
-commands_ok "$W/hq" "hypr/quickshell.lua" HYPR_PKGS ""
+commands_ok "$W/hr" "references/hyprland.lua" HYPR_PKGS ""
+commands_ok "$W/ha" "hyprland.lua, optional keys on" HYPR_PKGS "$W/ha"
 commands_ok "$W/ns" "config.kdl" NIRI_PKGS "$W/ns"
-commands_ok "$W/nq" "niri/quickshell.kdl" NIRI_PKGS ""
+commands_ok "$W/nr" "references/niri.kdl" NIRI_PKGS ""
+commands_ok "$W/na" "config.kdl, optional keys on" NIRI_PKGS "$W/na"
 ((bad == before)) && ok "every key and autostart runs a known, installed, documented program or shell script"
 check "niri files: every /- comment can be read" slashdash_ok
 none "Hyprland files start nothing through os.execute or io.popen" \
     "$( { code_has "$W/hs" hyprland.lua "$NOT_EXEC"; code_has "$W/hq" hypr/quickshell.lua "$NOT_EXEC"; } )"
 
-# Every `qs ipc call TARGET FUNCTION` names an IpcHandler in the shell's QML
-# (the standalone packages under packaging/ left out), and a function it has.
+# Every `qs ipc call TARGET FUNCTION ARGS` names an IpcHandler in the shell's
+# QML (the standalone packages under packaging/ left out), a function it has,
+# and as many arguments as it takes: Quickshell refuses any other number.
 find "$ROOT/quickshell" -path "$ROOT/quickshell/packaging" -prune -o -name '*.qml' -print0 | sort -z | xargs -0r awk '
     FNR == 1 { depth = 0; inh = 0 }
     /IpcHandler[[:space:]]*\{/ { inh = 1; d = depth; t = "" }
     inh && match($0, /target:[[:space:]]*"[^"]+"/) { t = substr($0, RSTART, RLENGTH); sub(/^target:[[:space:]]*"/, "", t); sub(/"$/, "", t) }
     inh && t != "" && match($0, /function[[:space:]]+[A-Za-z0-9_]+[[:space:]]*\(/) {
-        f = substr($0, RSTART, RLENGTH); sub(/^function[[:space:]]+/, "", f); sub(/[[:space:]]*\($/, "", f); print t " " f
+        f = substr($0, RSTART, RLENGTH); a = substr($0, RSTART + RLENGTH)
+        sub(/^function[[:space:]]+/, "", f); sub(/[[:space:]]*\($/, "", f)
+        typed = (a ~ /^[^)]*\)[[:space:]]*:/) ? "typed" : "untyped"
+        sub(/\).*/, "", a); gsub(/[[:space:]]/, "", a)
+        print t " " f " " (a == "" ? 0 : split(a, parts, ",")) " " typed
     }
     { o = gsub(/\{/, "{"); c = gsub(/\}/, "}"); depth += o - c; if (inh && depth <= d) inh = 0 }
 ' | sort -u >"$W/ipc"
-grep -qx 'screenRecord toggle' "$W/ipc" || cant "found no IpcHandler for screenRecord in the shell's QML"
+grep -qx 'screenRecord toggle 0 typed' "$W/ipc" || cant "found no IpcHandler for screenRecord in the shell's QML"
+none "every IPC function declares its return type" "$(sed -n 's/^\(.*\) [0-9]* untyped$/     \1/p' "$W/ipc")"
+# ipc_call NAME COMMAND: complains unless COMMAND, if it's an IPC call, works.
+ipc_call() {
+    local -a w
+    local takes
+    [[ $2 =~ ^(qs|quickshell)([[:space:]]+-c[[:space:]]+[^[:space:]]+)?[[:space:]]+ipc[[:space:]]+call[[:space:]]+(.*)$ ]] || return 0
+    read -ra w <<<"${BASH_REMATCH[3]}"
+    takes=$(awk -v t="${w[0]-}" -v f="${w[1]-}" '$1 == t && $2 == f { print $3; exit }' "$W/ipc")
+    if [[ -z $takes ]]; then
+        echo "     $1: '$2': the shell has no ${w[0]-}.${w[1]-}()"; return 1
+    elif ((${#w[@]} - 2 != takes)); then
+        echo "     $1: '$2': ${w[0]}.${w[1]}() takes $takes arguments"; return 1
+    fi
+}
 ipc_ok() {
     local p name kind cmd r=0
-    for p in hs:hyprland.lua hq:hypr/quickshell.lua ns:config.kdl nq:niri/quickshell.kdl; do
+    for p in hs:hyprland.lua hr:references/hyprland.lua ha:"hyprland.lua, optional keys on" \
+        ns:config.kdl nr:references/niri.kdl na:"config.kdl, optional keys on"; do
         name=${p#*:}
-        while IFS=$'\t' read -r kind cmd; do
-            [[ $cmd =~ ^(qs|quickshell)([[:space:]]+-c[[:space:]]+[^[:space:]]+)?[[:space:]]+ipc[[:space:]]+call[[:space:]]+([^[:space:]]+)[[:space:]]+([^[:space:]]+) ]] || continue
-            grep -qxF -- "${BASH_REMATCH[3]} ${BASH_REMATCH[4]}" "$W/ipc" ||
-                { echo "     $name: '$cmd': the shell has no ${BASH_REMATCH[3]}.${BASH_REMATCH[4]}()"; r=1; }
-        done <"$W/${p%%:*}.cmds"
+        while IFS=$'\t' read -r kind cmd; do ipc_call "$name" "$cmd" || r=1; done <"$W/${p%%:*}.cmds"
     done
     return $r
 }
-check "every qs ipc call names a handler and function the shell has" ipc_ok
+check "every qs ipc call names a handler and function the shell has, with its arguments" ipc_ok
+doc_ok() {
+    local cmd r=0 seen=0
+    while IFS= read -r cmd; do seen=1; ipc_call references/README.md "$cmd" || r=1; done < <(grep -oE '`qs ipc call [^`]+`' "$REF_DOC" | tr -d '`')
+    ((seen && r == 0))
+}
+check "so does every one in references/README.md" doc_ok
 
 # Autostart: the shell only.
 starts() { awk -F'\t' '$1 == "start" { print $2 }' "$1.cmds"; }
@@ -390,7 +445,8 @@ only_shell_starts() {
 }
 check "hyprland.lua starts nothing at login but the shell" only_shell_starts "$W/hs"
 check "config.kdl starts nothing at login but the shell" only_shell_starts "$W/ns"
-check "the shell's key files start nothing at login" eval '[[ -z $(starts "$W/hq")$(starts "$W/nq") ]]'
+check "the shell's own files run nothing, from a key or at login" eval '[[ ! -s $W/hq.cmds && ! -s $W/nq.cmds ]]'
+check "the reference files start nothing at login" eval '[[ -z $(starts "$W/hr")$(starts "$W/nr") ]]'
 
 # ── Hardware, devices, input ─────────────────────────────────────────────────
 echo "## Hardware-neutral"
@@ -468,7 +524,21 @@ kdl_binds() { # PREFIX NAME
 [[ -s $W/niri-binds ]] || cant "found no niri binds to check"
 while IFS=$'\t' read -r k where; do printf '%s\t%s\n' "$(norm_key "$k")" "$where"; done <"$W/niri-binds" | sort >"$W/niri-keys"
 dups() { cut -f1 "$1" | uniq -d | while IFS= read -r k; do grep -P "^\Q$k\E\t" "$1" | cut -f2 | paste -sd' ' | sed "s/^/     $k: /"; done; }
-none "niri: no key bound twice (starter and shell key file)" "$(dups "$W/niri-keys")"
+none "niri: no key bound twice (starter and shell file)" "$(dups "$W/niri-keys")"
+# only_keys FILE KEY...: FILE (KEY<TAB>PLACE lines) has these keys, no others.
+only_keys() {
+    local f=$1; shift
+    diff <(printf '%s\n' "$@" | sort) <(cut -f1 "$f" | sort) | sed -nE 's/^< (.*)/     not bound: \1/p; s/^> (.*)/     not a basic key: \1/p'
+}
+none "niri: the basic keys are on, and no others" "$(only_keys "$W/niri-keys" "${NIRI_KEYS[@]}")"
+none "niri: the shell's own file binds no key" "$(grep -E '(^|[[:space:]])(binds|recent-windows)([[:space:]{]|$)' "$W/nq.shape")"
+keys_of() { "$1" "$2" "$3" | while IFS=$'\t' read -r k where; do printf '%s\t%s\n' "$(norm_key "$k")" "$where"; done | sort; }
+keys_of kdl_binds "$W/na" "config.kdl, optional keys on" >"$W/niri-all"
+keys_of kdl_binds "$W/nr" references/niri.kdl >"$W/niri-ref"
+none "niri: with every optional key on, none is bound twice" "$(dups "$W/niri-all")"
+none "niri: no key bound twice in the reference file" "$(dups "$W/niri-ref")"
+check "niri: the starter has optional keys, all off" eval '(($(wc -l <"$W/niri-all") > $(wc -l <"$W/niri-keys")))'
+none "niri: the reference file's keys are the starter's, on or off" "$(comm -23 <(cut -f1 "$W/niri-ref" | sort) <(cut -f1 "$W/niri-all" | sort))"
 none "niri: Mod+L free for screen locking" "$(grep -P '^SUPER\+L\t' "$W/niri-keys")"
 
 # Hyprland, as text: the binds written as "KEYS" or mainMod .. "KEYS".
@@ -488,6 +558,37 @@ lua_keys() { # PREFIX NAME
 [[ -s $W/hypr-keys ]] || cant "found no Hyprland binds to check"
 none "hyprland: SUPER + L free for screen locking (as written)" "$(grep -P '^SUPER\+L\t' "$W/hypr-keys")"
 none "hyprland: no key bound twice (as written)" "$(dups "$W/hypr-keys")"
+none "hyprland: the shell's own file binds no key" "$(grep -E 'bind' "$W/hq.code")"
+# (The workspace keys are bound in a loop: only the evaluated check sees them.)
+mapfile -t written < <(printf '%s\n' "${HYPR_KEYS[@]}" | grep -vE '\+[0-9]$')
+none "hyprland: the basic keys are on, and no others (as written)" "$(only_keys "$W/hypr-keys" "${written[@]}")"
+keys_of lua_keys "$W/ha" "hyprland.lua, optional keys on" >"$W/hypr-all"
+keys_of lua_keys "$W/hr" references/hyprland.lua >"$W/hypr-ref"
+none "hyprland: with every optional key on, none is bound twice" "$(dups "$W/hypr-all")"
+none "hyprland: no key bound twice in the reference file" "$(dups "$W/hypr-ref")"
+check "hyprland: the starter has optional keys, all off" eval '(($(wc -l <"$W/hypr-all") > $(wc -l <"$W/hypr-keys")))'
+none "hyprland: the reference file's keys are the starter's, on or off" "$(comm -23 <(cut -f1 "$W/hypr-ref" | sort) <(cut -f1 "$W/hypr-all" | sort))"
+
+# ── At runtime ───────────────────────────────────────────────────────────────
+# What the shell can change in a running compositor is off until it's turned
+# on: window styling and screen effects (Features), the panorama's workspace
+# keys (its switching), night light. As text: the settings as shipped, and
+# the built-in ones for when there's no settings file.
+echo "## Nothing changed in the compositor unless turned on"
+Q=$ROOT/quickshell
+adapter() { sed -n '/JsonAdapter {/,/^ *}/p' "$Q/services/$1.qml"; }
+# setting FILE NAME VALUE: FILE's adapter has `property TYPE NAME: VALUE`.
+setting() { adapter "$1" | grep -qE "^ *property [a-z]+ $2: $3\$"; }
+for x in windowStyling desktopEffects firefoxTheme workspaceDisc; do
+    check "$x is off by default, and only features.json turns it on" setting Features "$x" false
+done
+check "night light is off by default" setting NightLight enabled false
+check "the panorama leaves Hyprland's workspace keys alone by default" eval 'setting Panorama switching "\"\"" && setting Panorama transitions false && grep -qE "\"switching\": *\"hyprland\"" "$Q/panorama.json" && grep -qE "\"transitions\": *false" "$Q/panorama.json"'
+none "no settings file is shipped that turns one on" "$(find "$Q/defaults" -name features.json -o -name windowlook.json -o -name nightlight.json -o -name panorama.json)"
+# Another file that changes Hyprland's config at runtime has to be looked at,
+# and added here, first.
+none "only the known services change Hyprland's config at runtime" "$(grep -rlE '"hyprctl", "(eval|reload|keyword)"|hyprctl (eval|reload|keyword) ' --include='*.qml' "$Q" | sed "s|^$Q/||" | grep -vE '^packaging/' |
+    grep -vxE 'services/(HyprOverrides|Panorama|Keybinds|DesktopTheme|WindowLook|Hyprland)\.qml' | sed 's/^/     /')"
 
 # ── Evaluated ────────────────────────────────────────────────────────────────
 echo "## Evaluated"
@@ -522,6 +623,7 @@ if need lua "the Hyprland config run through the keybinds probe" && need jq "rea
             while IFS=$'\t' read -r where k sub; do printf '%s\t%s\n' "$(norm_key "$k")${sub:+ in $sub}" "$where"; done | sort >"$W/hypr-eval"
         [[ -s $W/hypr-eval ]] && ok "the probe found $(wc -l <"$W/hypr-eval") Hyprland binds" || fail "the probe found no Hyprland binds"
         none "hyprland: no key bound twice (evaluated, loops included)" "$(dups "$W/hypr-eval")"
+        none "hyprland: the basic keys are on, and no others (evaluated)" "$(only_keys "$W/hypr-eval" "${HYPR_KEYS[@]}")"
         none "hyprland: SUPER + L free for screen locking (evaluated)" "$(grep -P '^SUPER\+L\t' "$W/hypr-eval")"
         # Every command it binds is one the text checks read and checked.
         unread=$(jq -r '(.binds | arrays)[] | select(.dsp.path == "exec_cmd") | "\(.file)\t\(.dsp.args[0] | tostring)"' "$W/probe.json" |
@@ -556,14 +658,41 @@ if need lua "the Hyprland config run through the keybinds probe" && need jq "rea
     fi
 fi
 
-if need niri "niri validate on the niri starter"; then
-    mkdir "$W/niri"
-    cp "$NIRI_START" "$NIRI_SHELL" "$W/niri/"
-    if out=$(niri validate -c "$W/niri/config.kdl" 2>&1); then
-        ok "niri validate: the starter and the shell's key file"
+# The compositors' own checks, each config in a folder as it's installed.
+if need Hyprland "Hyprland --verify-config on the Hyprland starter"; then
+    if ((EUID == 0)); then
+        ((STRICT)) && cant "Hyprland --verify-config refuses root: run this as an ordinary user"
+        echo "skip Hyprland --verify-config: it refuses root"
     else
-        fail "niri validate: $(tail -n 5 <<<"$out")"
+        mkdir -m 700 "$W/run"
+        for c in "starter:$HYPR_START:the starter" "all:$W/all.lua:the starter, optional keys on" "ref:$HYPR_REF:the reference file"; do
+            IFS=: read -r x f name <<<"$c"
+            mkdir -p "$W/verify/$x"
+            cp "$f" "$W/verify/$x/hyprland.lua"
+            cp "$HYPR_SHELL" "$ROOT/dotfiles-defaults/hypr/colors.lua" "$W/verify/$x/"
+            rc=0
+            out=$(XDG_RUNTIME_DIR=$W/run Hyprland --verify-config -c "$W/verify/$x/hyprland.lua" 2>&1) || rc=$?
+            if ((rc == 0)) && grep -q '^config ok' <<<"$out"; then
+                ok "Hyprland --verify-config: $name"
+            else
+                fail "Hyprland --verify-config: $name (exit $rc): $(tail -n 12 <<<"$out")"
+            fi
+        done
     fi
+fi
+
+if need niri "niri validate on the niri starter"; then
+    for c in "starter:$NIRI_START:the starter" "all:$W/all.kdl:the starter, optional keys on" "ref:$NIRI_REF:the reference file"; do
+        IFS=: read -r x f name <<<"$c"
+        mkdir -p "$W/niri/$x"
+        cp "$f" "$W/niri/$x/config.kdl"
+        cp "$NIRI_SHELL" "$W/niri/$x/"
+        if out=$(niri validate -c "$W/niri/$x/config.kdl" 2>&1); then
+            ok "niri validate: $name"
+        else
+            fail "niri validate: $name: $(tail -n 5 <<<"$out")"
+        fi
+    done
 fi
 
 echo

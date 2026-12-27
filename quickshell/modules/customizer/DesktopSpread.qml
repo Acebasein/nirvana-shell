@@ -82,9 +82,9 @@ Spread {
             width: parent.width
             key: "animateChoice"
             label: "A new wallpaper comes in"
-            note: SettingsConfig.wallpaperChoice === "transition" ? "The picker (SUPER+W) closes first, and the wallpaper changes with its transition in plain view."
-                : SettingsConfig.wallpaperChoice === "stay" ? "Set at once under the picker (SUPER+W), which stays open."
-                : "In the picker (SUPER+W), the one you choose grows into the wallpaper."
+            note: SettingsConfig.wallpaperChoice === "transition" ? "The picker closes first, and the wallpaper changes with its transition in plain view."
+                : SettingsConfig.wallpaperChoice === "stay" ? "Set at once under the picker, which stays open."
+                : "In the picker, the one you choose grows into the wallpaper."
 
             InkChoice {
                 options: [{ id: "grow", label: "Grows in" }, { id: "transition", label: "Transition" }, { id: "stay", label: "At once" }]

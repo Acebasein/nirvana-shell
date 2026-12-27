@@ -76,9 +76,12 @@ Singleton {
         applyTimer.restart();
     }
 
+    // matugen with the shell's own config (yours is left alone).
+    readonly property string matugen: Quickshell.shellPath("scripts/matugen-shell")
+
     // Makes the scheme again from the wallpaper there is.
     function apply() {
-        Quickshell.execDetached(["sh", "-c", "command -v matugen >/dev/null && exec nice -n 19 matugen image \"$1\" --source-color-index 0 -m \"$2\" -t \"$3\" --contrast \"$4\"", "sh", root.still, adapter.mode, adapter.scheme, String(root.contrast)]);
+        Quickshell.execDetached(["sh", "-c", "command -v matugen >/dev/null && exec nice -n 19 \"$5\" image \"$1\" --source-color-index 0 -m \"$2\" -t \"$3\" --contrast \"$4\"", "sh", root.still, adapter.mode, adapter.scheme, String(root.contrast), root.matugen]);
     }
 
     // Reads what each kind of scheme would make (the plate's swatches).
@@ -88,8 +91,8 @@ Singleton {
             return;
         reader.key = key;
         reader.exec(["sh", "-c", "command -v matugen >/dev/null || exit 0; printf '{'; s=; for t in " + root.schemes.map(x => x.id).join(" ")
-            + "; do printf '%s\"%s\":' \"$s\" \"$t\"; s=,; nice -n 19 matugen image \"$1\" --source-color-index 0 --dry-run -j hex -q -t \"$t\" -m \"$2\" --contrast \"$3\" 2>/dev/null || printf '{}'; done; printf '}'",
-            "sh", root.still, adapter.mode, String(root.contrast)]);
+            + "; do printf '%s\"%s\":' \"$s\" \"$t\"; s=,; nice -n 19 \"$4\" image \"$1\" --source-color-index 0 --dry-run -j hex -q -t \"$t\" -m \"$2\" --contrast \"$3\" 2>/dev/null || printf '{}'; done; printf '}'",
+            "sh", root.still, adapter.mode, String(root.contrast), root.matugen]);
     }
 
     Timer {

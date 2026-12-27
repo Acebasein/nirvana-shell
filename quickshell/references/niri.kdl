@@ -1,0 +1,47 @@
+// Optional niri keys and settings for Nirvana Shell. Nothing loads this file:
+// copy what you want into your own ~/.config/niri/config.kdl, the keys into
+// its binds { } block. Check first that a key isn't bound there already:
+// niri refuses a config that binds one twice. Then: niri validate
+//
+// Don't edit or include it from here: it changes with the shell's versions.
+
+// Starts the shell with niri:
+// spawn-at-startup "qs"
+
+// The wallpaper's colours on niri's focus ring. At the end of your config, so
+// they win over the ones in it. The shell writes the file, in its own folder:
+// include optional=true "~/.config/nirvana-shell/niri-colors.kdl"
+
+binds {
+    // The launcher
+    Mod+R repeat=false hotkey-overlay-title="Launcher" { spawn "qs" "ipc" "call" "launcherWindow" "toggle"; }
+
+    // The shell's panels
+    Mod+P repeat=false hotkey-overlay-title="Power Menu" { spawn "qs" "ipc" "call" "powerMenu" "toggle"; }
+    Mod+I repeat=false hotkey-overlay-title="Customizer" { spawn "qs" "ipc" "call" "customizer" "toggle"; }
+    Mod+W repeat=false hotkey-overlay-title="Wallpapers" { spawn "qs" "ipc" "call" "wallpaper" "toggle"; }
+    Mod+N repeat=false hotkey-overlay-title="Notepad" { spawn "qs" "ipc" "call" "notepad" "toggle"; }
+    Mod+A repeat=false hotkey-overlay-title="Avatars" { spawn "qs" "ipc" "call" "avatarPicker" "toggle"; }
+    Mod+T repeat=false hotkey-overlay-title="Move the Cava Widget" { spawn "qs" "ipc" "call" "cavaWidget" "edit"; }
+    Mod+Space repeat=false hotkey-overlay-title="Pet Hub" { spawn "qs" "ipc" "call" "pet" "toggle"; }
+    Mod+Grave repeat=false hotkey-overlay-title="Edge Line" { spawn "qs" "ipc" "call" "edgeLine" "toggle"; }
+    Mod+Shift+Grave repeat=false hotkey-overlay-title="Minimal Mode" { spawn "qs" "ipc" "call" "edgeLine" "minimal"; }
+    Alt+Shift+N repeat=false hotkey-overlay-title="Network" { spawn "qs" "ipc" "call" "networkPanel" "changeVisible" "wifi"; }
+    Alt+Shift+C repeat=false hotkey-overlay-title="Control Centre" { spawn "qs" "ipc" "call" "controlCenter" "changeVisible"; }
+    Alt+Shift+W repeat=false hotkey-overlay-title="Desktop Widgets" { spawn "qs" "ipc" "call" "widgets" "toggle"; }
+
+    // Lock the screen now, and the lock screen's themes
+    Alt+H repeat=false hotkey-overlay-title="Lock the Screen" { spawn-sh "quickshell -p ~/.config/quickshell/Lock.qml"; }
+    Alt+Shift+H repeat=false hotkey-overlay-title="Lock Screen Themes" { spawn "qs" "ipc" "call" "lockscreen" "toggle"; }
+
+    // Screen recording: the focused monitor, to ~/Videos/recordings
+    Alt+R repeat=false hotkey-overlay-title="Start or Stop Recording" { spawn "qs" "ipc" "call" "screenRecord" "toggle"; }
+    Alt+Shift+R repeat=false hotkey-overlay-title="Stop Recording" { spawn "qs" "ipc" "call" "screenRecord" "stop"; }
+
+    // Screenshots: the screen, an area, an area to the clipboard only, the
+    // active window (niri has its own on these keys in its default config)
+    Print       { spawn-sh "~/.config/quickshell/scripts/screenshot save output"; }
+    Shift+Print { spawn-sh "~/.config/quickshell/scripts/screenshot save area"; }
+    Ctrl+Print  { spawn-sh "~/.config/quickshell/scripts/screenshot copy area"; }
+    Alt+Print   { spawn-sh "~/.config/quickshell/scripts/screenshot save active"; }
+}

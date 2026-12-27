@@ -30,6 +30,8 @@ from collections import deque
 WORKERS = 3
 
 STILL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wallpaper-still")
+# matugen with the shell's own config, never yours.
+MATUGEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "matugen-shell")
 
 
 def scheme_options():
@@ -132,7 +134,7 @@ def still(path):
 def scheme(path):
     try:
         out = subprocess.run(
-            ["matugen", "image", path, "--source-color-index", "0", *OPTIONS, "--dry-run", "-j", "hex", "-q"],
+            [MATUGEN, "image", path, "--source-color-index", "0", *OPTIONS, "--dry-run", "-j", "hex", "-q"],
             capture_output=True, text=True, timeout=90,
         )
         colors = json.loads(out.stdout)["colors"]

@@ -88,7 +88,7 @@ hl.config({
         shadow = {
             enabled      = true,
             range        = 18,
-            render_power = 5,
+            render_power = 4, -- 1 to 4
             color        = colors.shadow,
         },
     },
@@ -146,31 +146,21 @@ hl.gesture({
 ---- KEYBINDINGS ----
 ---------------------
 
--- Quickshell panels and toggles live in quickshell.lua
+-- The shell's scale, blur and animations (no keys)
 require("quickshell")
+
+-- Only the basic keys are on. The optional ones are at the end of this
+-- section, commented out: take the "-- " off the ones you want.
 
 hl.bind(mainMod .. " + Q", hl.dsp.exec_cmd(terminal))
 hl.bind(mainMod .. " + C", hl.dsp.window.close())
-hl.bind(mainMod .. " + M", hl.dsp.exit())
+hl.bind(mainMod .. " + R", hl.dsp.exec_cmd("qs ipc call launcherWindow toggle"))
 hl.bind(mainMod .. " + V", hl.dsp.window.float({ action = "toggle" }))
-
--- Screenshots (Print)
-hl.bind("Print",         hl.dsp.exec_cmd("~/.config/quickshell/scripts/screenshot save output"))
-hl.bind("SHIFT + Print", hl.dsp.exec_cmd("~/.config/quickshell/scripts/screenshot save area"))
-hl.bind("CTRL + Print",  hl.dsp.exec_cmd("~/.config/quickshell/scripts/screenshot copy area"))
-
--- Screen recording through the shell, with or without the system's sound as
--- its switch is set: the focused monitor, to ~/Videos/recordings
-hl.bind("ALT + R",         hl.dsp.exec_cmd("qs ipc call screenRecord toggle"))
-hl.bind("ALT + SHIFT + R", hl.dsp.exec_cmd("qs ipc call screenRecord stop"))
-
--- Fullscreen
 hl.bind(mainMod .. " + F", hl.dsp.window.fullscreen({ mode = "fullscreen" }))
 
--- Scrolling layout messages
-hl.bind(mainMod .. " + period",  hl.dsp.layout("move +col"))
-hl.bind(mainMod .. " + comma",   hl.dsp.layout("swapcol l"))
-hl.bind(mainMod .. " + SHIFT + F", hl.dsp.layout("colresize -.25"))
+-- Leaves Hyprland at once, without asking: every open app is closed, and
+-- unsaved work is lost.
+hl.bind(mainMod .. " + M", hl.dsp.exit())
 
 -- Move focus with mainMod + arrow keys
 hl.bind(mainMod .. " + left",  hl.dsp.focus({ direction = "left" }))
@@ -185,18 +175,14 @@ for i = 1, 10 do
     hl.bind(mainMod .. " + SHIFT + " .. key, hl.dsp.window.move({ workspace = i }))
 end
 
--- Special workspace (scratchpad). Both binds must reference the SAME special
--- workspace: toggle "magic" <-> move to "special:magic".
-hl.bind(mainMod .. " + S",         hl.dsp.workspace.toggle_special("magic"))
-hl.bind(mainMod .. " + SHIFT + S", hl.dsp.window.move({ workspace = "special:magic" }))
-
--- Scroll through existing workspaces with mainMod + scroll
-hl.bind(mainMod .. " + mouse_down", hl.dsp.focus({ workspace = "e+1" }))
-hl.bind(mainMod .. " + mouse_up",   hl.dsp.focus({ workspace = "e-1" }))
-
 -- Move/resize windows with mainMod + LMB/RMB and dragging
 hl.bind(mainMod .. " + mouse:272", hl.dsp.window.drag(),   { mouse = true })
 hl.bind(mainMod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
+
+-- Screenshots: the screen, an area, an area to the clipboard only
+hl.bind("Print",         hl.dsp.exec_cmd("~/.config/quickshell/scripts/screenshot save output"))
+hl.bind("SHIFT + Print", hl.dsp.exec_cmd("~/.config/quickshell/scripts/screenshot save area"))
+hl.bind("CTRL + Print",  hl.dsp.exec_cmd("~/.config/quickshell/scripts/screenshot copy area"))
 
 -- Volume + brightness (locked = works on lockscreen, repeating = repeat when held)
 hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+"),  { locked = true, repeating = true })
@@ -210,6 +196,45 @@ hl.bind("XF86AudioNext",  hl.dsp.exec_cmd("playerctl next"),       { locked = tr
 hl.bind("XF86AudioPause", hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
 hl.bind("XF86AudioPlay",  hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
 hl.bind("XF86AudioPrev",  hl.dsp.exec_cmd("playerctl previous"),   { locked = true })
+
+-- Optional keys, off. The same ones, to copy into another config, are in
+-- ~/.config/quickshell/references/hyprland.lua.
+
+-- The shell's panels
+-- hl.bind(mainMod .. " + P",             hl.dsp.exec_cmd("qs ipc call powerMenu toggle"))
+-- hl.bind(mainMod .. " + I",             hl.dsp.exec_cmd("qs ipc call customizer toggle"))
+-- hl.bind(mainMod .. " + W",             hl.dsp.exec_cmd("qs ipc call wallpaper toggle"))
+-- hl.bind(mainMod .. " + N",             hl.dsp.exec_cmd("qs ipc call notepad toggle"))
+-- hl.bind(mainMod .. " + A",             hl.dsp.exec_cmd("qs ipc call avatarPicker toggle"))
+-- hl.bind(mainMod .. " + T",             hl.dsp.exec_cmd("qs ipc call cavaWidget edit"))
+-- hl.bind(mainMod .. " + space",         hl.dsp.exec_cmd("qs ipc call pet toggle"))
+-- hl.bind(mainMod .. " + grave",         hl.dsp.exec_cmd("qs ipc call edgeLine toggle"))
+-- hl.bind(mainMod .. " + SHIFT + grave", hl.dsp.exec_cmd("qs ipc call edgeLine minimal"))
+-- hl.bind("ALT + TAB",                   hl.dsp.exec_cmd("qs ipc call expose toggle"))
+-- hl.bind("ALT + SHIFT + N",             hl.dsp.exec_cmd("qs ipc call networkPanel changeVisible wifi"))
+-- hl.bind("ALT + SHIFT + C",             hl.dsp.exec_cmd("qs ipc call controlCenter changeVisible"))
+-- hl.bind("ALT + SHIFT + W",             hl.dsp.exec_cmd("qs ipc call widgets toggle"))
+
+-- Lock the screen now, and the lock screen's themes
+-- hl.bind("ALT + H",         hl.dsp.exec_cmd("quickshell -p ~/.config/quickshell/Lock.qml"))
+-- hl.bind("ALT + SHIFT + H", hl.dsp.exec_cmd("qs ipc call lockscreen toggle"))
+
+-- Screen recording: the focused monitor, to ~/Videos/recordings
+-- hl.bind("ALT + R",         hl.dsp.exec_cmd("qs ipc call screenRecord toggle"))
+-- hl.bind("ALT + SHIFT + R", hl.dsp.exec_cmd("qs ipc call screenRecord stop"))
+
+-- Columns of the scrolling layout
+-- hl.bind(mainMod .. " + period",    hl.dsp.layout("move +col"))
+-- hl.bind(mainMod .. " + comma",     hl.dsp.layout("swapcol l"))
+-- hl.bind(mainMod .. " + SHIFT + F", hl.dsp.layout("colresize -.25"))
+
+-- A scratchpad: show or hide it, and send a window to it
+-- hl.bind(mainMod .. " + S",         hl.dsp.workspace.toggle_special("magic"))
+-- hl.bind(mainMod .. " + SHIFT + S", hl.dsp.window.move({ workspace = "special:magic" }))
+
+-- Scroll through existing workspaces
+-- hl.bind(mainMod .. " + mouse_down", hl.dsp.focus({ workspace = "e+1" }))
+-- hl.bind(mainMod .. " + mouse_up",   hl.dsp.focus({ workspace = "e-1" }))
 
 --------------------------------
 ---- WINDOWS AND WORKSPACES ----

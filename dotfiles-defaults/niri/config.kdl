@@ -64,34 +64,23 @@ window-rule {
     open-floating true
 }
 
+// Only the basic keys are on. The optional ones are at the end of the block,
+// commented out: take the "// " off the ones you want.
 binds {
-    Mod+Shift+Slash { show-hotkey-overlay; }
-
     Mod+Q hotkey-overlay-title="Terminal" { spawn "kitty"; }
     Mod+C repeat=false { close-window; }
-    Mod+M { quit; }
+    Mod+R repeat=false hotkey-overlay-title="Launcher" { spawn "qs" "ipc" "call" "launcherWindow" "toggle"; }
     Mod+V { toggle-window-floating; }
-    Mod+Shift+V { switch-focus-between-floating-and-tiling; }
     Mod+F { fullscreen-window; }
-    Mod+Ctrl+F { maximize-column; }
-    Mod+O repeat=false { toggle-overview; }
+
+    // Leaves niri, once you confirm: every open app is closed, and unsaved
+    // work is lost.
+    Mod+M { quit; }
 
     Mod+Left  { focus-column-left; }
     Mod+Right { focus-column-right; }
     Mod+Up    { focus-window-up; }
     Mod+Down  { focus-window-down; }
-    Mod+Ctrl+Left  { move-column-left; }
-    Mod+Ctrl+Right { move-column-right; }
-    Mod+Ctrl+Up    { move-window-up; }
-    Mod+Ctrl+Down  { move-window-down; }
-    Mod+Comma  { move-column-left; }
-    Mod+Period { focus-column-right; }
-    Mod+BracketLeft  { consume-or-expel-window-left; }
-    Mod+BracketRight { consume-or-expel-window-right; }
-    Mod+Minus { set-column-width "-10%"; }
-    Mod+Equal { set-column-width "+10%"; }
-    Mod+Shift+F { set-column-width "-25%"; }
-    Mod+Shift+R { switch-preset-column-width; }
 
     Mod+1 { focus-workspace 1; }
     Mod+2 { focus-workspace 2; }
@@ -113,18 +102,13 @@ binds {
     Mod+Shift+8 { move-window-to-workspace 8; }
     Mod+Shift+9 { move-window-to-workspace 9; }
     Mod+Shift+0 { move-window-to-workspace 10; }
-    Mod+WheelScrollDown cooldown-ms=150 { focus-workspace-down; }
-    Mod+WheelScrollUp   cooldown-ms=150 { focus-workspace-up; }
 
+    // Screenshots: the screen, an area, an area to the clipboard only, the
+    // active window
     Print       { spawn-sh "~/.config/quickshell/scripts/screenshot save output"; }
     Shift+Print { spawn-sh "~/.config/quickshell/scripts/screenshot save area"; }
     Ctrl+Print  { spawn-sh "~/.config/quickshell/scripts/screenshot copy area"; }
     Alt+Print   { spawn-sh "~/.config/quickshell/scripts/screenshot save active"; }
-
-    // Screen recording through the shell, with or without the system's sound
-    // as its switch is set: the focused monitor, to ~/Videos/recordings
-    Alt+R       hotkey-overlay-title="Start or Stop Recording" { spawn "qs" "ipc" "call" "screenRecord" "toggle"; }
-    Alt+Shift+R hotkey-overlay-title="Stop Recording" { spawn "qs" "ipc" "call" "screenRecord" "stop"; }
 
     XF86AudioRaiseVolume  allow-when-locked=true { spawn-sh "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+"; }
     XF86AudioLowerVolume  allow-when-locked=true { spawn-sh "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"; }
@@ -136,9 +120,65 @@ binds {
     XF86AudioPlay         allow-when-locked=true { spawn "playerctl" "play-pause"; }
     XF86AudioPause        allow-when-locked=true { spawn "playerctl" "play-pause"; }
 
+    // Gets these keys back from an app that has taken them all (a remote
+    // desktop or a virtual machine, say).
     Mod+Escape allow-inhibiting=false { toggle-keyboard-shortcuts-inhibit; }
-    Ctrl+Alt+Delete { quit; }
+
+    // Optional keys, off. The same ones, to copy into another config, are in
+    // ~/.config/quickshell/references/niri.kdl. Moving and resizing windows
+    // with Mod and the mouse, and Alt+Tab, are niri's own and need no key here.
+
+    // The shell's panels
+    // Mod+P repeat=false hotkey-overlay-title="Power Menu" { spawn "qs" "ipc" "call" "powerMenu" "toggle"; }
+    // Mod+I repeat=false hotkey-overlay-title="Customizer" { spawn "qs" "ipc" "call" "customizer" "toggle"; }
+    // Mod+W repeat=false hotkey-overlay-title="Wallpapers" { spawn "qs" "ipc" "call" "wallpaper" "toggle"; }
+    // Mod+N repeat=false hotkey-overlay-title="Notepad" { spawn "qs" "ipc" "call" "notepad" "toggle"; }
+    // Mod+A repeat=false hotkey-overlay-title="Avatars" { spawn "qs" "ipc" "call" "avatarPicker" "toggle"; }
+    // Mod+T repeat=false hotkey-overlay-title="Move the Cava Widget" { spawn "qs" "ipc" "call" "cavaWidget" "edit"; }
+    // Mod+Space repeat=false hotkey-overlay-title="Pet Hub" { spawn "qs" "ipc" "call" "pet" "toggle"; }
+    // Mod+Grave repeat=false hotkey-overlay-title="Edge Line" { spawn "qs" "ipc" "call" "edgeLine" "toggle"; }
+    // Mod+Shift+Grave repeat=false hotkey-overlay-title="Minimal Mode" { spawn "qs" "ipc" "call" "edgeLine" "minimal"; }
+    // Alt+Shift+N repeat=false hotkey-overlay-title="Network" { spawn "qs" "ipc" "call" "networkPanel" "changeVisible" "wifi"; }
+    // Alt+Shift+C repeat=false hotkey-overlay-title="Control Centre" { spawn "qs" "ipc" "call" "controlCenter" "changeVisible"; }
+    // Alt+Shift+W repeat=false hotkey-overlay-title="Desktop Widgets" { spawn "qs" "ipc" "call" "widgets" "toggle"; }
+
+    // Lock the screen now, and the lock screen's themes
+    // Alt+H repeat=false hotkey-overlay-title="Lock the Screen" { spawn-sh "quickshell -p ~/.config/quickshell/Lock.qml"; }
+    // Alt+Shift+H repeat=false hotkey-overlay-title="Lock Screen Themes" { spawn "qs" "ipc" "call" "lockscreen" "toggle"; }
+
+    // Screen recording: the focused monitor, to ~/Videos/recordings
+    // Alt+R repeat=false hotkey-overlay-title="Start or Stop Recording" { spawn "qs" "ipc" "call" "screenRecord" "toggle"; }
+    // Alt+Shift+R repeat=false hotkey-overlay-title="Stop Recording" { spawn "qs" "ipc" "call" "screenRecord" "stop"; }
+
+    // niri's overview, and its list of keys
+    // Mod+O repeat=false { toggle-overview; }
+    // Mod+Shift+Slash { show-hotkey-overlay; }
+
+    // Moving windows and columns
+    // Mod+Shift+V { switch-focus-between-floating-and-tiling; }
+    // Mod+Ctrl+Left  { move-column-left; }
+    // Mod+Ctrl+Right { move-column-right; }
+    // Mod+Ctrl+Up    { move-window-up; }
+    // Mod+Ctrl+Down  { move-window-down; }
+    // Mod+Comma  { move-column-left; }
+    // Mod+Period { focus-column-right; }
+    // Mod+BracketLeft  { consume-or-expel-window-left; }
+    // Mod+BracketRight { consume-or-expel-window-right; }
+
+    // Sizing them
+    // Mod+Ctrl+F { maximize-column; }
+    // Mod+Minus { set-column-width "-10%"; }
+    // Mod+Equal { set-column-width "+10%"; }
+    // Mod+Shift+F { set-column-width "-25%"; }
+    // Mod+Shift+R { switch-preset-column-width; }
+
+    // Scroll through workspaces
+    // Mod+WheelScrollDown cooldown-ms=150 { focus-workspace-down; }
+    // Mod+WheelScrollUp   cooldown-ms=150 { focus-workspace-up; }
+
+    // Leaves niri, once you confirm, like Mod+M
+    // Ctrl+Alt+Delete { quit; }
 }
 
-// The shell's keys, and the wallpaper's colours
+// The wallpaper's colours
 include "quickshell.kdl"

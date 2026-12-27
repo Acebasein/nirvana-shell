@@ -70,8 +70,14 @@ def qml_commands():
     return cmds
 
 
+# A Lua comment, or a string (kept: it may hold a "--").
+LUA_COMMENT_OR_STRING = re.compile(
+    r'''--\[(=*)\[.*?\]\1\]|--[^\n]*|("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\[(=*)\[.*?\]\3\])''', re.S)
+
+
 def lua_binds(path):
-    src = path.read_text(errors="ignore")
+    # Commented-out binds are examples, not keys that work.
+    src = LUA_COMMENT_OR_STRING.sub(lambda m: m.group(2) or "", path.read_text(errors="ignore"))
     env = dict(re.findall(r'^\s*local\s+(\w+)\s*=\s*"([^"]*)"', src, re.M))
 
     def ev(expr):
@@ -116,8 +122,9 @@ KEY_NAMES = {"mod": "SUPER", "super": "SUPER", "alt": "ALT", "shift": "SHIFT", "
 def kdl_binds(path):
     """Mod+R { spawn "qs" "ipc" …; } and spawn-sh "…", as Hyprland's are written."""
     src = path.read_text(errors="ignore")
-    src = re.sub(r"^\s*(//|/-).*$", "", src, flags=re.M)
     string = r'"(?:[^"\\]|\\.)*"'
+    src = re.sub(r"(%s)|/\*.*?\*/|//[^\n]*" % string, lambda m: m.group(1) or "", src, flags=re.S)
+    src = re.sub(r"^\s*/-.*$", "", src, flags=re.M)
     for m in re.finditer(r"^\s*([\w+]+)((?:\s+[\w-]+=(?:%s|\S+))*)\s*\{\s*spawn(?:-sh)?((?:\s+%s)+)" % (string, string), src, re.M):
         keys = [KEY_NAMES.get(k.lower(), k) for k in m.group(1).split("+")]
         yield "+".join(keys), " ".join(json.loads(s) for s in re.findall(string, m.group(3)))

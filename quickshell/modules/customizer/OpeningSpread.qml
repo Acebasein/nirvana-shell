@@ -53,7 +53,7 @@ Spread {
             width: parent.width
             key: "launcher"
             label: "The launcher"
-            note: "From the left edge of the screen. SUPER+R opens it too." + spread.onBarNote("left")
+            note: "From the left edge of the screen, or a key you bind to it." + spread.onBarNote("left")
 
             InkChoice {
                 options: spread.modes

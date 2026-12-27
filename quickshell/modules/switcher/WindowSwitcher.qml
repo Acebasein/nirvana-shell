@@ -60,9 +60,9 @@ PanelWindow {
 
     IpcHandler {
         target: "expose"
-        function toggle() { root.toggleExpose() }
-        function open()   { if (!root.isActive) root.toggleExpose() }
-        function close()  { if (root.isActive)  root.toggleExpose() }
+        function toggle(): void { root.toggleExpose() }
+        function open(): void { if (!root.isActive) root.toggleExpose() }
+        function close(): void { if (root.isActive)  root.toggleExpose() }
     }
 
     Connections {
