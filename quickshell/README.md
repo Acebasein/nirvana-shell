@@ -80,7 +80,7 @@ Run it as your normal user, not root; it calls `sudo` itself, for `pacman` only.
 - Your Hyprland, niri, matugen, kitty, cava and rofi configs are never changed, replaced or added to, by a first install, a reinstall or an upgrade. The starters go only where a compositor's config folder is missing or empty. Nothing is written to those folders while the shell runs either, unless you save a key in the keybinds manager.
 - The files of its own that it does change (adding a template to `~/.config/nirvana-shell/matugen.toml`, say) are copied into a backup first, the copy checked, then the new version written next to the original and renamed over it, so a file is never left half-written.
 - Each run that changes anything gets a backup folder of its own, private to you, in `~/.local/state/nirvana-shell/backups/<time>-<random>/`. Its `journal.tsv` records each step before it's made and again once it's done (the installer's revision and checksum, each path, what was there before and after), next to the copies; `RESTORE.txt` says how to undo the run.
-- Only one install, update or restore runs at a time.
+- Only one install, update or restore runs at a time. To make sure of that, the installer creates `~/.local/state/nirvana-shell/`, with a `lock` file and an empty `backups/` folder in it, before it shows you the plan. So these three stay behind even if you then say no; nothing else does, and you can delete the folder. A `--dry-run` doesn't create them.
 - If a run is stopped part-way (killed, Ctrl+C, a crash), the next one says so and won't go ahead until you've restored it (`--restore` then knows what was done), or removed its folder yourself. That's recovery from the installer being stopped. A power cut usually recovers the same way, but isn't guaranteed to: the journal and backup copies are flushed to disk before each change, but a file system may still lose the last renames in a crash.
 - The checkout must be inside your home folder (`~/nirvana-shell`, say), with no symlink on the way: the installer writes inside your home only.
 
@@ -91,7 +91,37 @@ Run it as your normal user, not root; it calls `sudo` itself, for `pacman` only.
 ./install.sh --restore ~/.local/state/nirvana-shell/backups/<folder>             # do it
 ```
 
-A restore undoes one run, newest step first: it puts back the files it changed, moves back what it moved aside, and removes what it created. It first checks the backups are as they were made and that nothing it would touch has changed since: if you've edited a file the run created or changed, or added files inside a folder it copied, it stops before changing anything and lists them. Files you've added in folders it created are kept, with their folders. With several runs, restore the newest first.
+**Quit the shell first**: `qs kill`. A restore stops before changing anything while the shell (or its lock screen) is running, or matugen is making its colours, since those write the files it removes; it says which process it is, and never stops one itself. Quickshell with another config doesn't matter, nor does matugen with a config that writes nothing of the shell's. Restoring from a text console, logged out of the desktop, is best if the run also installed your compositor's starter config.
+
+It looks again before each change, but **it can't keep the shell from being started meanwhile**, so don't start it, or set a wallpaper, until the restore is done. If that happens anyway, it's made to stop rather than lose something: a linked shell's link goes first, so it can't be started the usual way after that; whatever is removed is renamed out of the way and checked once more before it's deleted; and if a setting it moved has been written again, it says so, and restoring again finishes it. If the shell is running at the end, the run isn't marked restored either, until you quit it and restore again. What's left is a program that has a file open as it's moved, and writes to it after that last check.
+
+A restore undoes one run, newest step first: it puts back the files it changed, moves back what it moved aside, and removes what it created. It first checks the backups are as they were made and that nothing it would touch has changed since.
+
+**With several runs, restore the newest first**: an older one is refused until the newer ones are undone. (Installing the shell, then later a compositor's starter, makes two.) A run that's been restored isn't restored again over a later install.
+
+What has changed since the run falls into three kinds:
+
+| | |
+|---|---|
+| **The shell's own settings and colours**, created by the run (the files in [Your settings](#your-settings), the GitHub widget's user, `niri-colors.kdl`) | Moved into the backup folder, to `archive/`, by their paths from your home. The plan lists each one, and restoring goes on |
+| **Files the run didn't create**: wallpapers, recordings, screenshots, and, when the shell is linked to the checkout, its other settings and notes in there | Left where they are, with their folders |
+| **Anything else the run created or changed**, if you've edited it: a starter `hyprland.lua` or `config.kdl` (changes saved in the keybinds manager too), `matugen.toml`, the shell's code in a `--copy` install, files of yours added to that copy, or a settings file that was there before the run and that it changed | The restore stops before changing anything, and lists them |
+
+For the last kind, move your version of a file the run created somewhere else, and restore again.
+
+With a `--copy` install the shell's notes and all its settings are in the folder that's removed, so they all go to `archive/`, whether they've changed or not.
+
+The settings are moved with a rename, never copied and deleted, so a file is always whole in one place or the other. If that can't work (the backup folder is on another filesystem or mount, or something in it isn't a private folder of yours), the restore stops before changing anything, and so does the dry run.
+
+To have your settings back after installing again, quit the shell and copy them over the new ones. For an install linked to `~/nirvana-shell`:
+
+```bash
+cp -a ~/.local/state/nirvana-shell/backups/<folder>/archive/nirvana-shell/quickshell/. ~/nirvana-shell/quickshell/
+```
+
+If a restore is killed just as it removes something, that stays in the backup folder's `removing/`. The next restore says so. It wasn't checked, so it may have changes made just before that: look through it before you delete it.
+
+The archive is private to you, like the rest of the backup folder (`lyrics.json` in it may hold your Spotify cookie), and goes when you delete that folder.
 
 Like the install, a restore checks each step again right before making it (its folders, its state, its backup), and stops rather than undo an edit made meanwhile. If there's nothing to undo (a run stopped before its first change), the restore marks the run resolved, so the next install can go ahead.
 

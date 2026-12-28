@@ -19,7 +19,10 @@
 #   ./install.sh --replace-existing
 #                                 allow replacing an existing ~/.config/quickshell
 #   ./install.sh --restore DIR    undo the run whose backup folder is DIR
-#                                 (with --dry-run: show what it would do)
+#                                 (with --dry-run: show what it would do);
+#                                 quit the shell first, and undo the newest
+#                                 run first. The shell's settings are kept in
+#                                 DIR/archive
 #   (--update is disabled in this preview: see the README)
 #
 # Each change is planned first and shown; then, once you agree, made one step
@@ -94,7 +97,7 @@ confirm() {
 
 cancelled() { warn "Cancelled, nothing was changed"; exit 1; }
 
-usage() { sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 
 # needs_value OPTION ARGS...: the option's value is there.
 needs_value() { (($# >= 2)) || die "$1 needs a value"; }
@@ -160,6 +163,7 @@ done
 # symlinks, so nothing outside the folder is looked at. Paths named in the
 # array TREE_SKIP (relative to the folder) are left out, with what's in them.
 TREE_SKIP=()
+TREE_ADD=()
 tree_hash() {
     (
         cd -- "$1" || exit 1
@@ -167,11 +171,12 @@ tree_hash() {
             find . -mindepth 1 \( -type l -printf 'l %m %P -> %l\0' \) -o \( -type d -printf 'd %m %P\0' \) \
                 -o \( -type f -printf 'f %m %P\0' \) -o -printf '? x %P\0'
             find . -mindepth 1 -type f -exec sha256sum -z -- {} +
-        } | if ((${#TREE_SKIP[@]} || ${#TREE_AS[@]})); then tree_skip; else cat; fi | LC_ALL=C sort -z | sha256sum | cut -d' ' -f1
+        } | if ((${#TREE_SKIP[@]} || ${#TREE_AS[@]} || ${#TREE_ADD[@]})); then tree_skip; else cat; fi | LC_ALL=C sort -z | sha256sum | cut -d' ' -f1
     )
 }
 # The records of tree_hash, but those for paths in TREE_SKIP (or inside them),
-# and with the files in TREE_AS (path -> file:MODE:SHA256) as that says.
+# and with the files in TREE_AS (path -> file:MODE:SHA256) as that says. The
+# files in TREE_ADD aren't there now: their records, from TREE_AS, are added.
 declare -A TREE_AS=()
 tree_skip() {
     local rec path s as
@@ -192,6 +197,10 @@ tree_skip() {
             if [[ $rec == f\ * ]]; then rec="f ${as%%:*} $path"; else rec="${as##*:}  ./$path"; fi
         fi
         printf '%s\0' "$rec"
+    done
+    for path in "${TREE_ADD[@]}"; do
+        as=${TREE_AS[$path]#file:}
+        printf 'f %s %s\0%s  ./%s\0' "${as%%:*}" "$path" "${as##*:}" "$path"
     done
 }
 
@@ -955,11 +964,14 @@ copies it made first. To see what undoing it would do, then to undo it:
     $SRC_DIR/install.sh --restore $RUN --dry-run
     $SRC_DIR/install.sh --restore $RUN
 
-Restoring puts back the files this run changed, moves back what it moved
-aside, and removes what it created, as long as you haven't changed them
-since: it stops before changing anything if you have, and says which. It
-doesn't uninstall packages, and doesn't undo git updates (git log and
-git reflog in the checkout show those).
+Quit the shell first: it isn't undone while that runs. Restoring puts back
+the files this run changed, moves back what it moved aside, and removes what
+it created. The shell's own settings and colours that have changed since (all
+of them, and its notes, if it was copied rather than linked) aren't removed
+but moved into this folder, to archive/. If you've changed anything else of
+it, or a newer run isn't undone yet, it stops before changing anything, and
+says which. It doesn't uninstall packages, and doesn't undo git updates (git
+log and git reflog in the checkout show those).
 EOF
 }
 
@@ -1238,6 +1250,10 @@ do_step() {
             mv -Tn -- "$tmp" "$path" 2>/dev/null
             [[ ! -e $tmp ]] || { rm -rf -- "$tmp"; die "$(tilde "$path") appeared while installing; stopped"; }
             seam "$id" placed
+            # What the shell's settings in the copy were, for a restore to tell
+            # which have changed (it only trusts this if the folder's checksum
+            # in the journal agrees).
+            if [[ $path == "$TARGET" ]]; then copied_states "$path" >"$RUN/copied.tsv" || warn "couldn't write $(tilde "$RUN/copied.tsv")"; fi
             jrnl done "$id" ok ;;
         remove)
             local before backup=files/$id
@@ -1373,10 +1389,198 @@ check_scale() {
     warn "  monitor = , preferred, auto, 1"
 }
 
+# ── What the shell writes ────────────────────────────────────────────────────
+
+# The files the shell keeps its settings and state in, in its own folder: what
+# changes there by using it. Those that .gitignore lists, and panorama.json
+# (which is in git too); the tests check that this list has them all.
+SHELL_STATE=(
+    barlayout.conf barsettings.json calendar_notes.conf cavawidget.json clipboardhistory.json
+    colors/Colors.json config/workspacedisc.json desktoptheme.json desktopwidgets.json dns.json
+    edgecommands.json edgeline.json features.json homeoutput.json ipc-commands.json launcher.json
+    lockscreen.json lyrics.json nightlight.json notepad.conf notes.conf notifications.json
+    opening.json palette.json panorama.json pet.json screenrecord.json weather.json windowlook.json
+)
+
+# instance_config PID: the QML file a running Quickshell was started with, from
+# the lock file it keeps for as long as it runs: strings, each its length in
+# bytes (4 bytes), then UTF-16, the second being that path. Fails if it can't
+# be read, or isn't plain ASCII.
+instance_config() {
+    local f=${XDG_RUNTIME_DIR:-/run/user/$EUID}/quickshell/by-pid/$1/instance.lock x n i c out=
+    [[ -f $f && -r $f ]] || return 1
+    x=$(head -c 16384 -- "$f" 2>/dev/null | hex)
+    for i in 1 2; do
+        [[ ${x:0:8} =~ ^0000[0-9a-f]{4}$ ]] || return 1
+        n=$((16#${x:0:8} * 2))
+        ((n > 0 && n % 4 == 0 && ${#x} >= 8 + n)) || return 1
+        ((i == 1)) && x=${x:8 + n}
+    done
+    x=${x:8:n}
+    for ((i = 0; i < n; i += 4)); do
+        [[ ${x:i:4} =~ ^00[2-7][0-9a-f]$ ]] || return 1
+        printf -v c '%b' "\\x${x:i + 2:2}"
+        out+=$c
+    done
+    [[ $out == /* ]] || return 1
+    printf '%s' "$out"
+}
+
+# copied_states DIR: the settings and notes of the shell's that are in DIR, and
+# the state of each.
+copied_states() {
+    local rel
+    for rel in "${SHELL_STATE[@]}"; do
+        [[ -f $1/$rel && ! -L $1/$rel ]] || continue
+        printf '%s\t%s\n' "$rel" "$(state_of "$1/$rel")"
+    done
+}
+
+# matugen_writes PID CONFIG: whether matugen, run as process PID with that
+# config (none given: its own), writes anything of this shell's: the config
+# names a file in the shell's folders, niri's colours, or a file in $WATCH.
+# Earlier versions had their templates in matugen's own config, next to yours.
+# A config that can't be read counts, to be safe; with none, it writes nothing.
+matugen_writes() {
+    local pid=$1 conf=$2 e home=$HOME xdg= text w cwd
+    local -a env=()
+    { mapfile -d '' -t env <"/proc/$pid/environ"; } 2>/dev/null || return 0
+    for e in "${env[@]}"; do case $e in HOME=*) home=${e#*=} ;; XDG_CONFIG_HOME=/*) xdg=${e#*=} ;; esac; done
+    xdg=${xdg:-$home/.config}
+    if [[ -z $conf ]]; then
+        conf=$xdg/matugen/config.toml
+        [[ -e $conf || -L $conf ]] || return 1
+    elif [[ $conf != /* ]]; then
+        cwd=$(readlink -- "/proc/$pid/cwd") || return 0
+        conf=$cwd/$conf
+    fi
+    [[ $(realpath -m -- "$conf") != "$(realpath -m -- "$CONFIG_HOME/nirvana-shell/matugen.toml")" ]] || return 0
+    [[ -f $conf && -r $conf ]] || return 0
+    # Without its comments, and with the home folder written out.
+    text=$(grep -vE '^[[:space:]]*#' -- "$conf" | tr -d '\0') || true
+    text=${text//\$\{HOME\}/"$home"}
+    text=${text//\$HOME/"$home"}
+    text=${text//\$\{XDG_CONFIG_HOME\}/"$xdg"}
+    text=${text//\$XDG_CONFIG_HOME/"$xdg"}
+    text=${text//\~\//"$home/"}
+    [[ $text != *colors/Colors.json* && $text != *niri-colors.kdl* ]] || return 0
+    for w in "$TARGET/" "$SRC_DIR/" "$CONFIG_HOME/nirvana-shell/" "$CONFIG_HOME/niri/colors.kdl" "${WATCH[@]}"; do
+        [[ $text != *"$w"* ]] || return 0
+    done
+    return 1
+}
+
+# shell_running [CHECKOUT]: what's running of yours that writes the files a
+# restore changes, a line each: Quickshell with a config in this shell's
+# folder (the lock screen is one of its own), and matugen making the shell's
+# colours, by any version of its scripts. A Quickshell with another config
+# isn't listed, nor matugen with one that has nothing of the shell's; one
+# that can't be told is, to be safe. Only looks: nothing is ever stopped from
+# here. And it only sees what runs at that moment: it's no lock.
+WATCH=()
+shell_running() {
+    local p pid comm conf real root a ours i makes
+    local -a args roots=()
+    for root in "$TARGET" "$SRC_DIR" "${1:-$SRC_DIR}"; do
+        roots+=("$root" "$(realpath -m -- "$root")")
+    done
+    [[ -r /proc/self/comm ]] || { echo "can't tell whether the shell is running (/proc isn't there)"; return; }
+    for p in /proc/[0-9]*; do
+        [[ -O $p ]] || continue
+        { read -r comm <"$p/comm"; } 2>/dev/null || continue
+        case $comm in qs | quickshell | .qs-wrapped* | .quickshell-wra* | matugen | .matugen-wrap* | bash | sh | dash | nice | wallpaper-apply | matugen-shell) ;; *) continue ;; esac
+        args=()
+        { mapfile -d '' -t args <"$p/cmdline"; } 2>/dev/null || continue
+        ((${#args[@]})) || continue
+        pid=${p#/proc/}
+        case $comm in
+            qs | quickshell | .qs* | .quickshell*) ;;
+            *)
+                # The shell's scripts; matugen itself, or about to be (nice);
+                # or a command of the shell's that runs it (sh -c).
+                makes= conf=
+                for ((i = 0; i < ${#args[@]}; i++)); do
+                    a=${args[i]}
+                    case $a in
+                        --dry-run) makes=; break ;; # (writes nothing)
+                        */wallpaper-apply | wallpaper-apply | */matugen-shell | matugen-shell) makes=shell ;;
+                        */matugen | matugen) makes=${makes:-matugen} ;;
+                        *matugen\ image\ * | *matugen\ color\ * | *matugen\ json\ *)
+                            [[ $a == *--dry-run* ]] || makes=${makes:-matugen} ;;
+                        -c | --config) [[ $makes != matugen ]] || conf=${args[i + 1]-} ;;
+                        --config=*) [[ $makes != matugen ]] || conf=${a#*=} ;;
+                        -c?*) [[ $makes != matugen ]] || { conf=${a#-c}; conf=${conf#=}; } ;;
+                    esac
+                done
+                if [[ $makes == shell ]] || { [[ $makes == matugen ]] && matugen_writes "$pid" "$conf"; }; then
+                    echo "a wallpaper's colours are being made (process $pid): wait until that's done"
+                fi
+                continue ;;
+        esac
+        if conf=$(instance_config "$pid"); then
+            real=$(realpath -m -- "$conf")
+            ours=0
+            for root in "${roots[@]}"; do [[ $conf == "$root"/* || $real == "$root"/* ]] && ours=1; done
+            ((ours)) && echo "the shell is running (process $pid, $(tilde "$conf")): quit it with: qs kill --pid $pid"
+            continue
+        fi
+        # Not a shell but a command sent to one, or about them.
+        for a in "${args[@]}"; do
+            case $a in ipc | msg | list | log | kill) continue 2 ;; esac
+        done
+        echo "Quickshell is running (process $pid), and its config can't be told: if it's this shell, quit it with: kill $pid"
+    done
+    return 0
+}
+
+# ── Moving into the backup folder ────────────────────────────────────────────
+# A restore moves the shell's settings there, and what it removes on its way
+# out, with a single rename: never a copy followed by a delete, which is what
+# mv does by itself between file systems.
+
+# mount_of PATH: the mount PATH is in. The same device number isn't enough for
+# a rename: one file system can be mounted twice (a bind mount).
+mount_of() {
+    local p m best=
+    p=$(realpath -e -- "$1" 2>/dev/null) && [[ -r /proc/self/mountinfo ]] || return 0
+    while read -r _ _ _ _ m _; do
+        [[ $m == *\\* ]] && printf -v m '%b' "${m//\\/\\0}"
+        [[ $p == "$m" || $p == "${m%/}"/* ]] && ((${#m} >= ${#best})) && best=$m
+    done </proc/self/mountinfo
+    printf '%s' "$best"
+}
+# same_mount A B: whether a rename from one to the other can work.
+same_mount() {
+    ! test_fail device archive && [[ $(stat -c %d -- "$1") == "$(stat -c %d -- "$2")" && $(mount_of "$1") == "$(mount_of "$2")" ]]
+}
+# dest_bad DIR REL: why DIR/REL, in the backup folder DIR, can't be moved to
+# safely, or nothing: every folder on the way that's there must be a folder
+# (not a symlink to one), yours, only yours to write to, and in the same mount.
+dest_bad() {
+    local d=$1 rest=$2 m
+    while :; do
+        if [[ -L $d ]]; then printf '%s is a symlink' "$(tilde "$d")"; return; fi
+        [[ -e $d ]] || return 0
+        [[ -d $d ]] || { printf "%s isn't a folder" "$(tilde "$d")"; return; }
+        [[ $(stat -c %u -- "$d") == "$EUID" ]] || { printf "%s isn't yours" "$(tilde "$d")"; return; }
+        m=$(stat -c %a -- "$d")
+        (((8#$m & 8#022) == 0)) || { printf 'others can write to %s' "$(tilde "$d")"; return; }
+        [[ -w $d && -x $d ]] || { printf "%s can't be written to" "$(tilde "$d")"; return; }
+        [[ $d == "$1" ]] || same_mount "$d" "$1" || { printf '%s is on another filesystem than the rest of the backup folder' "$(tilde "$d")"; return; }
+        [[ $rest == */* ]] || return 0
+        d=$d/${rest%%/*}
+        rest=${rest#*/}
+    done
+}
+# rename_only FROM TO: move by renaming, or not at all; never over anything.
+# Its caller checks what's where afterwards.
+rename_only() { mv --no-copy -Tn -- "$1" "$2" 2>/dev/null || true; }
+can_rename_only() { [[ $(mv --help 2>/dev/null) == *--no-copy* ]]; }
+
 # ── Restoring ────────────────────────────────────────────────────────────────
 
 restore_main() {
-    local dir j line n=0 header=0 id last=0
+    local dir j line n=0 header=0 id last=0 source=$SRC_DIR
     local -a ids=()
     declare -A I_TYPE=() I_PATH=() I_BEFORE=() I_AFTER=() I_BACKUP=() I_DONE=()
     [[ -d $BACKUPS && ! -L $BACKUPS ]] || die "there are no backups in $(tilde "$BACKUPS")"
@@ -1415,7 +1619,8 @@ restore_main() {
         fi
         case ${f[0]-} in
             '#home') [[ ${f[1]-} == "$HOME" && ${#f[@]} == 2 ]] || die "$bad $n: it's for another home folder" ;;
-            '#source') normal_path "${f[1]-}" && [[ ${f[1]} == "$HOME"/* && ${#f[@]} == 2 ]] || die "$bad $n (a checkout outside your home)" ;;
+            '#source') normal_path "${f[1]-}" && [[ ${f[1]} == "$HOME"/* && ${#f[@]} == 2 ]] || die "$bad $n (a checkout outside your home)"
+                source=${f[1]} ;;
             '#created' | '#installer' | '#options') ;;
             intent)
                 ((${#f[@]} == 7)) || die "$bad $n"
@@ -1483,13 +1688,203 @@ restore_main() {
     done
     undone() { local fid=${FIRST[$path]}; [[ $fid != "$id" && $cur == "${I_BEFORE[$fid]}" ]]; }
 
+    # What this run made, that using the shell changes. A step whose file isn't
+    # as it was made any more is a conflict, but for these: they're the
+    # shell's to write, so they're moved into the backup folder (archive/, by
+    # their paths from your home) instead of being removed.
+    #
+    # shell_state PATH: whether it's on the list, in the shell's folder.
+    shell_state() {
+        local rel
+        case $1 in
+            "$TARGET"/*) rel=${1#"$TARGET"/} ;;
+            "$source"/*) rel=${1#"$source"/} ;;
+            *) return 1 ;;
+        esac
+        [[ " ${SHELL_STATE[*]} " == *" $rel "* ]]
+    }
+    # runtime_step: whether step $id made one: the run finished creating it
+    # (nothing was there before).
+    runtime_step() {
+        [[ $before == missing && ${I_DONE[$id]-} == ok && ${FIRST[$path]} == "$id" && -z ${PUT[$path]-} ]] || return 1
+        [[ $type == text && $path == "$DATA_DIR/github.json" ]] && return 0
+        case $type:${path##*/} in
+            generate:ipc-commands.json) shell_state "$path" ;;
+            copy:ipc-commands.json | copy:panorama.json) return 1 ;;
+            copy:*) shell_state "$path" ;;
+            *) return 1 ;;
+        esac
+    }
+    # archive_step PATH STATE: plan moving it there; or a conflict, if that
+    # can't be done safely in one step.
+    declare -A PLANNED=()
+    archive_step() {
+        local p=$1 st=$2 to i=1 why
+        if ! can_rename_only; then
+            conflicts+=("$(tilde "$p") can't be moved to the backup folder safely: this system's mv has no --no-copy (update coreutils)")
+            return
+        fi
+        [[ $(stat -c %u -- "$p") == "$EUID" ]] || { conflicts+=("$(tilde "$p") isn't yours any more"); return; }
+        to=archive/${p#"$HOME"/}
+        why=$(dest_bad "$dir" "$to")
+        [[ -z $why ]] || { conflicts+=("$why, so $(tilde "$p") can't be kept there safely"); return; }
+        if ! same_mount "$p" "$dir"; then
+            conflicts+=("$(tilde "$p") is on another filesystem (or mount) than the backup folder, so it can't be moved there in one step: move it elsewhere yourself")
+            return
+        fi
+        while [[ -e $dir/$to || -L $dir/$to || -n ${PLANNED[$to]-} ]]; do i=$((i + 1)); to=archive/${p#"$HOME"/}.$i; done
+        PLANNED[$to]=1
+        steps+=("archive$US$id$US$p$US$st$US$to")
+        GONE[$p]=1
+    }
+    # niri's colours: matugen writes them later, so no step has them. They're
+    # the installer's if this run created the folder they're in, this run or
+    # one since created matugen's template for them, and they still say that
+    # matugen made them.
+    archive_niri_colours() {
+        local p=$1 d made=0
+        for d in "$dir" "${since[@]}"; do
+            TPL=$2 awk -F'\t' '$1 == "intent" && $3 == "copy" && $4 == ENVIRON["TPL"] && $5 == "missing" { id = $2 }
+                $1 == "done" && id != "" && $2 == id && $3 == "ok" { f = 1 } END { exit !f }' "$d/journal.tsv" && made=1
+        done
+        ((made)) && [[ ${I_DONE[$id]-} == ok && -f $p && ! -L $p ]] || return 0
+        [[ $(head -n 1 -- "$p" | tr -d '\0') == "// This file is autogenerated by matugen."* ]] || return 0
+        archive_step "$p" "$(state_of "$p")"
+    }
+    # The shell's folder, when the run copied it (--copy): it goes as a whole,
+    # so all the shell's settings and notes in it are archived first, changed
+    # or not. The journal has only one checksum for the folder, so to tell
+    # whether anything else in it has changed, those files are put back on
+    # paper as they were when it was copied. What each was then (its state, or
+    # missing) is in the run's copied.tsv; for runs from before there was one,
+    # it's worked out, from the files there now, those in the checkout, and
+    # when they were last changed. A guess counts only if the checksum agrees,
+    # so none can hide a change of yours. Then $cur is $after, and $tree_want
+    # is set: the folder isn't removed without that. Fails if none agrees.
+    archive_in_tree() {
+        local rel p g t0 how c st set tried=
+        local -a caches=() found=() new=() pyc=() late_pyc=() skip0=("${TREE_SKIP[@]}") hows=()
+        declare -A as0=() now=() src=() late=() rec=() was=()
+        for g in "${!TREE_AS[@]}"; do as0[$g]=${TREE_AS[$g]}; done
+        t0=$(stat -c %.9Y -- "$j")
+        for rel in "${SHELL_STATE[@]}"; do
+            p=$path/$rel
+            [[ -z ${GONE[$p]-} && -z ${PUT[$p]-} && -z $(parents_bad "$p") ]] || continue
+            [[ -f $source/$rel && ! -L $source/$rel ]] && src[$rel]=$(state_of "$source/$rel")
+            if [[ -f $p && ! -L $p ]]; then
+                now[$rel]=$(state_of "$p")
+                found+=("$rel")
+                c=$(stat -c %.9Z -- "$p")
+                ((10#${c//[!0-9]/} <= 10#${t0//[!0-9]/})) || late[$rel]=1
+            elif [[ -e $p || -L $p ]]; then continue
+            else now[$rel]=missing; fi
+        done
+        # Python's compiled files, from running the shell's scripts.
+        while IFS= read -r -d '' p; do
+            rel=${p#"$path"/}
+            [[ -z $(find "$p" -mindepth 1 ! \( -type f -name '*.pyc' \) -print -quit) ]] || continue
+            pyc+=("$rel")
+            [[ -z $(find "$p" -cnewer "$j" -print -quit) ]] || late_pyc+=("$rel")
+        done < <(find "$path" -type d -name __pycache__ -prune -print0)
+        if [[ -f $dir/copied.tsv && ! -L $dir/copied.tsv ]]; then
+            while IFS=$'\t' read -r rel st; do
+                [[ -n $rel && -n ${now[$rel]-} && $st =~ ^file:[0-7]{3,4}:[0-9a-f]{64}$ ]] && rec[$rel]=$st
+            done <"$dir/copied.tsv"
+            hows=(recorded)
+        fi
+        # LATE:GONE, for the files changed since and those not there now: as
+        # in the checkout, or not in the copy at all; then all of them alike.
+        hows+=(checkout:missing missing:missing checkout:checkout missing:checkout now checkout missing)
+        # The compiled files made since are archived; those that were copied
+        # with the rest go with it. (The checkout can't tell which: it may
+        # have lost its own since, or made some.) So: those changed since,
+        # then none, then all.
+        caches=(late none all)
+        # Exactly as it was copied: nothing to work out.
+        if [[ $cur == "$after" ]]; then hows=(now) caches=(none); fi
+        for set in "${caches[@]}"; do
+            case $set in late) new=("${late_pyc[@]}") ;; none) new=() ;; all) new=("${pyc[@]}") ;; esac
+            [[ $tried != *"|${new[*]}|"* ]] || continue
+            tried+="|${new[*]}|"
+            for how in "${hows[@]}"; do
+                was=()
+                for rel in "${!now[@]}"; do
+                    case $how in
+                        recorded) st=${rec[$rel]-missing} ;;
+                        now) st=${now[$rel]} ;;
+                        checkout) st=${src[$rel]-missing} ;;
+                        missing) st=missing ;;
+                        *)
+                            st=${now[$rel]}
+                            if [[ $st == missing ]]; then c=${how#*:}; elif [[ -n ${late[$rel]-} ]]; then c=${how%:*}; else c=; fi
+                            [[ $c == checkout ]] && st=${src[$rel]-missing}
+                            [[ $c == missing ]] && st=missing ;;
+                    esac
+                    was[$rel]=$st
+                done
+                TREE_SKIP=("${skip0[@]}" "${new[@]}") TREE_ADD=() TREE_AS=()
+                for g in "${!as0[@]}"; do TREE_AS[$g]=${as0[$g]}; done
+                for rel in "${!was[@]}"; do
+                    [[ ${was[$rel]} != "${now[$rel]}" ]] || continue
+                    if [[ ${was[$rel]} == missing ]]; then TREE_SKIP+=("$rel")
+                    else
+                        TREE_AS[$rel]=${was[$rel]}
+                        [[ ${now[$rel]} != missing ]] || TREE_ADD+=("$rel")
+                    fi
+                done
+                [[ $(state_of "$path") == "$after" ]] || continue
+                # Worked out: written down before the first change, so that a
+                # restore that's stopped can go on.
+                if [[ $how != recorded ]]; then
+                    copied=
+                    for rel in "${!was[@]}"; do [[ ${was[$rel]} == missing ]] || copied+="$rel"$'\t'"${was[$rel]}"$'\n'; done
+                    for g in "${!PUT[@]}"; do [[ $g == "$path"/* ]] && shell_state "$g" && copied+="${g#"$path"/}"$'\t'"${PUT[$g]}"$'\n'; done
+                fi
+                for rel in "${found[@]}"; do archive_step "$path/$rel" "${now[$rel]}"; done
+                for rel in "${new[@]}"; do archive_step "$path/$rel" "$(TREE_SKIP=() TREE_AS=() TREE_ADD=(); state_of "$path/$rel")"; done
+                cur=$after
+                # What it is once they're moved: what it must be to be removed.
+                TREE_SKIP=("${skip0[@]}" "${found[@]}" "${new[@]}") TREE_ADD=() TREE_AS=()
+                for g in "${!as0[@]}"; do TREE_AS[$g]=${as0[$g]}; done
+                tree_want=$(state_of "$path")
+                return 0
+            done
+        done
+        return 1
+    }
+
     # What to do, newest step first; or why not. Each step is WHAT, the
-    # step's number, the path and the state it must be in when it's done.
+    # step's number, the path and the state it must be in when it's done
+    # (and for archive, where to, in the backup folder).
     # Nothing is changed until all of them are known, and then each is
     # checked again (its folders, its state, its backup) right before it's made.
     local -a steps=() conflicts=() notes=()
     declare -A GONE=() LEFT=() PUT=()
-    local k type path before after cur why t
+    local k g s what want to rel type path before after cur why t tree_want copied= in_copy=
+    for id in "${ids[@]}"; do
+        case ${I_TYPE[$id]} in
+            # (In a copied folder, all the shell's settings are archived.)
+            tree) [[ ${I_PATH[$id]} == "$TARGET" ]] && in_copy=$TARGET ;;
+            copy | text | append | replace | replace_text | generate) [[ ${I_PATH[$id]} == */matugen/* ]] || WATCH+=("${I_PATH[$id]}") ;;
+        esac
+    done
+    # The runs made since, and those of them not undone yet: they were made on
+    # top of this one, so they go first.
+    local -a since=()
+    local other stamp=${RUN_ID%%-*} newer=
+    for other in "$BACKUPS"/*/; do
+        other=${other%/}
+        g=${other##*/}
+        [[ $g =~ ^[0-9]{8}T[0-9]{6}Z- && $RUN_ID =~ ^[0-9]{8}T[0-9]{6}Z- && $g != "$RUN_ID" && ! -L $other && -f $other/journal.tsv ]] || continue
+        if [[ ${g%%-*} == "$stamp" ]]; then
+            # The same second: by when their first files were written.
+            [[ $other/RESTORE.txt -nt $dir/RESTORE.txt ]] || continue
+        else
+            [[ ${g%%-*} > $stamp ]] || continue
+        fi
+        since+=("$other")
+        [[ -e $other/restored ]] || newer=$other
+    done
     # Temporary files left by a stopped run (or restore): only those the
     # journal names, and only as it says they were; anything else is a
     # conflict, left alone.
@@ -1508,6 +1903,7 @@ restore_main() {
     done
     for ((k = ${#ids[@]} - 1; k >= 0; k--)); do
         id=${ids[k]}
+        tree_want=
         type=${I_TYPE[$id]} path=${I_PATH[$id]} before=${I_BEFORE[$id]} after=${I_AFTER[$id]} b=${I_BACKUP[$id]}
         if [[ $type == run ]]; then
             notes+=("step $id ran a command (${I_BEFORE[$id]}): not undone")
@@ -1525,20 +1921,33 @@ restore_main() {
         # A folder this run copied, then changed things in: as it will be once
         # the restore has removed what the run made in it, and put back what
         # it changed (worked out by reading only).
-        if [[ $type == tree && $cur == dir:* && $cur != "$after" ]]; then
-            local g
+        if [[ $type == tree && $cur == dir:* && ( $cur != "$after" || $path == "$TARGET" ) ]]; then
             TREE_SKIP=()
             TREE_AS=()
             for g in "${!GONE[@]}" "${!LEFT[@]}"; do [[ $g == "$path"/* ]] && TREE_SKIP+=("${g#"$path"/}"); done
             for g in "${!PUT[@]}"; do [[ $g == "$path"/* ]] && TREE_AS[${g#"$path"/}]=${PUT[$g]}; done
             cur=$(state_of "$path")
+            # The shell's own folder is only ever removed once its settings
+            # are accounted for: if they can't be, that's a conflict, even if
+            # the folder looks unchanged.
+            if [[ $path != "$TARGET" ]]; then tree_want=$after
+            elif test_fail copy archive || ! archive_in_tree; then
+                tree_want=
+                [[ $cur != "$after" ]] || cur=unknown
+            fi
             TREE_SKIP=()
             TREE_AS=()
+            TREE_ADD=()
         fi
         case $type in
             dir)
                 if [[ $cur == missing ]]; then :
                 elif [[ $cur == dir:* ]]; then
+                    case $path in
+                        "$CONFIG_HOME/nirvana-shell") archive_niri_colours "$path/niri-colors.kdl" "$path/templates/niri.kdl" ;;
+                        # (Where patch E2's installer had them go.)
+                        "$CONFIG_HOME/niri") archive_niri_colours "$path/colors.kdl" "$CONFIG_HOME/matugen/templates/niri.kdl" ;;
+                    esac
                     local e left=0
                     while IFS= read -r -d '' e; do
                         [[ -n ${GONE[$e]-} || -n ${LEFT[$e]-} ]] || left=1
@@ -1553,7 +1962,21 @@ restore_main() {
                     elif [[ $after != '?' && $cur == "$after" ]]; then steps+=("putback$US$id$US$path$US$after"); PUT[$path]=$before
                     else conflicts+=("$(tilde "$path") has changed since this run wrote it"); fi
                 elif [[ $cur == missing ]]; then :
-                elif [[ $after != '?' && $cur == "$after" ]]; then steps+=("remove$US$id$US$path$US$after"); GONE[$path]=1
+                elif [[ $after != '?' && $cur == "$after" ]]; then
+                    if [[ -n $in_copy && $path == "$in_copy"/* && $cur == file:* ]] && shell_state "$path"; then archive_step "$path" "$cur"
+                    else
+                        if [[ $type == tree && $path == "$TARGET" ]]; then
+                            # None of them may be left in it (but one that's
+                            # put back first: its original is in the backup).
+                            for rel in "${SHELL_STATE[@]}"; do
+                                [[ ! -f $path/$rel || -L $path/$rel || -n ${GONE[$path/$rel]-} || -n ${PUT[$path/$rel]-} || -n $(parents_bad "$path/$rel") ]] ||
+                                    conflicts+=("$(tilde "$path/$rel") wouldn't be kept, so $(tilde "$path") isn't removed")
+                            done
+                        fi
+                        [[ $type == tree && -n $tree_want ]] && after=$tree_want
+                        steps+=("remove$US$id$US$path$US$after"); GONE[$path]=1
+                    fi
+                elif [[ $cur == file:* ]] && runtime_step; then archive_step "$path" "$cur"
                 else conflicts+=("$(tilde "$path") has changed since this run created it"); fi ;;
             append | replace | replace_text)
                 if [[ $cur == "$before" ]] || undone; then :
@@ -1572,11 +1995,48 @@ restore_main() {
         esac
     done
 
-    printf '\nRestoring %s:\n' "$(tilde "$dir")"
-    local s what want
+    # Restored already: whatever is there now was made since.
+    if [[ -e $dir/restored ]] && ((${#steps[@]} || ${#conflicts[@]})); then
+        die "$(tilde "$dir") was restored already ($(head -n 1 -- "$dir/restored" | tr -cd '0-9A-Z:-')), so what's there now isn't from that run; nothing was changed"
+    fi
+
+    if [[ -n $newer ]] && ((${#steps[@]})); then
+        conflicts+=("a newer run isn't undone yet: restore $(tilde "$newer") first (the newest first)")
+    fi
+    # Taken out of place, but not checked since, or only partly deleted.
+    local left_over="a stopped restore left what it was removing in $(tilde "$dir/removing"). It wasn't checked, so it may have changes made just before that, and may be incomplete: look through it before you delete it"
+    if [[ -d $dir/removing && ! -L $dir/removing && -n $(find "$dir/removing" -mindepth 1 -print -quit) ]]; then
+        notes+=("$left_over")
+    fi
+
+    # The order they're made in. First the link to the shell's folder, if the
+    # run made one: from then on it can't be started the usual way. Then the
+    # settings are moved, so if that fails nothing else has been removed yet.
+    local -a first=() moves=() others_steps=() backs=()
     for s in "${steps[@]}"; do
-        IFS=$US read -r what id path want <<<"$s"
+        IFS=$US read -r what id path want to <<<"$s"
+        if [[ $what == leftover || ( $what == remove && $path == "$TARGET" && $want == link:* ) ]]; then first+=("$s")
+        elif [[ $what == archive ]]; then moves+=("$s")
+        else others_steps+=("$s"); fi
+        [[ $what == moveback ]] && backs+=("$path")
+    done
+    steps=("${first[@]}" "${moves[@]}" "${others_steps[@]}")
+
+    # The shell's other settings, in the checkout, when it's linked there.
+    local others=
+    for id in "${ids[@]}"; do
+        [[ ${I_TYPE[$id]} == link && ${I_PATH[$id]} == "$TARGET" ]] || continue
+        for rel in "${SHELL_STATE[@]}"; do
+            [[ $rel != panorama.json && -e $source/$rel && -z ${GONE[$source/$rel]-} ]] && others+=" $rel"
+        done
+    done
+    [[ -z $others ]] || notes+=("other settings and notes of the shell's stay in $(tilde "$source"):$others")
+
+    printf '\nRestoring %s:\n' "$(tilde "$dir")"
+    for s in "${steps[@]}"; do
+        IFS=$US read -r what id path want to <<<"$s"
         case $what in
+            archive) printf '  keep %s in the backup folder: %s\n' "$(tilde "$path")" "$to" ;;
             leftover) printf '  remove the unfinished %s\n' "$(tilde "$path")" ;;
             rmdir) printf '  remove the folder %s\n' "$(tilde "$path")" ;;
             remove) printf '  remove %s\n' "$(tilde "$path")" ;;
@@ -1591,8 +2051,17 @@ restore_main() {
         printf '\nNot restoring, so as not to undo changes made since:\n'
         printf '  -  %s\n' "${conflicts[@]}"
         printf 'Sort these out yourself (the backups are in %s), then run --restore again.\n' "$(tilde "$dir")"
-        exit 1
+        printf 'To keep your version of a file this run created, move it elsewhere first.\n'
     fi
+    local running=
+    # (Also with nothing left to undo, if a restore got that far but isn't
+    # marked: the shell was running at its end.)
+    if ((${#steps[@]})) || [[ -e $dir/restore.log && ! -e $dir/restored ]]; then running=$(shell_running "$source"); fi
+    if [[ -n $running ]]; then
+        printf '\nNot restoring while its files are in use:\n'
+        while IFS= read -r s; do printf '  -  %s\n' "$s"; done <<<"$running"
+    fi
+    if [[ -n $running ]] || ((${#conflicts[@]})); then exit 1; fi
     ((DRY)) && { printf '\n(dry run: nothing was changed)\n'; exit 0; }
     if ((${#steps[@]} == 0)); then
         # Nothing to undo (a run stopped before its first change, say): it's
@@ -1603,10 +2072,29 @@ restore_main() {
     fi
     confirm "Restore?" || cancelled
 
-    local log=$dir/restore.log t again="run --restore again once it's sorted out"
+    local log=$dir/restore.log again="run --restore again once it's sorted out"
+    # private_dirs REL: make the folders for REL, in the backup folder.
+    private_dirs() {
+        local d=$dir rest=$1
+        while [[ $rest == */* ]]; do
+            d=$d/${rest%%/*}
+            rest=${rest#*/}
+            [[ -e $d || -L $d ]] || mkdir -m 700 -- "$d" || return 1
+        done
+        d=$(dest_bad "$dir" "$1")
+        [[ -z $d ]] || { warn "$d"; return 1; }
+    }
+    if [[ -n $copied ]]; then
+        t=$(mktemp -- "$dir/copied.tsv.XXXXXXXX") && printf '%s' "$copied" >"$t" && sync_file "$t" && mv -T -- "$t" "$dir/copied.tsv" ||
+            die "couldn't write to $(tilde "$dir"); nothing was changed"
+    fi
     for s in "${steps[@]}"; do
-        IFS=$US read -r what id path want <<<"$s"
-        # Right before each change: its folders, its state, and its backup.
+        IFS=$US read -r what id path want to <<<"$s"
+        # Right before each change: that the shell isn't running, its folders,
+        # its state, and its backup.
+        pause "${path##*/}" "$what"
+        running=$(shell_running "$source")
+        [[ -z $running ]] || die "${running%%$'\n'*}; stopped before changing $(tilde "$path") ($again)"
         why=$(parents_bad "$path")
         [[ -z $why ]] || die "$why, so $(tilde "$path") isn't changed; stopped ($again)"
         case $what in
@@ -1620,8 +2108,42 @@ restore_main() {
         esac
         printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$what" "$path" >>"$log"
         case $what in
-            leftover | remove) rm -rf -- "$path" ;;
+            leftover) rm -rf -- "${path:?}" ;;
+            remove)
+                # Out of reach first, with a rename into the backup folder,
+                # and removed there once it's sure that what was moved is what
+                # was checked: a change made in between isn't lost. (Not where
+                # a rename can't work; then it's removed right away.)
+                to=removing/$id
+                t=1
+                while [[ -e $dir/$to || -L $dir/$to ]]; do t=$((t + 1)); to=removing/$id.$t; done
+                if can_rename_only && [[ -z $(dest_bad "$dir" "$to") ]] && same_mount "${path%/*}" "$dir" && private_dirs "$to" &&
+                    { rename_only "$path" "$dir/$to"; [[ ! -e $path && ! -L $path && ( -e $dir/$to || -L $dir/$to ) ]]; }; then
+                    seam "${path##*/}" removing
+                    pause "${path##*/}" removing
+                    if [[ $(state_of "$dir/$to") != "$want" ]]; then
+                        rename_only "$dir/$to" "$path"
+                        [[ -e $dir/$to || -L $dir/$to ]] && die "$(tilde "$path") changed while restoring: it's in $(tilde "$dir/$to") now; stopped ($again)"
+                        die "$(tilde "$path") changed while restoring, so it's left there; stopped ($again)"
+                    fi
+                    rm -rf -- "${dir:?}/${to:?}"
+                else
+                    [[ $(state_of "$path") == "$want" ]] || die "$(tilde "$path") changed while restoring, so it isn't changed; stopped ($again)"
+                    rm -rf -- "${path:?}"
+                fi ;;
             rmdir) rmdir -- "$path" ;;
+            archive)
+                # Moved with one rename, never copied and never over anything,
+                # to folders only you can use; what arrived is checked.
+                private_dirs "$to" || die "$(tilde "$path") can't be moved to $(tilde "$dir/$to"); stopped ($again)"
+                seam "${path##*/}" archive
+                rename_only "$path" "$dir/$to"
+                [[ ! -e $path && ! -L $path && ( -f $dir/$to || -d $dir/$to ) ]] ||
+                    die "couldn't move $(tilde "$path") to $(tilde "$dir/$to") in one step; stopped ($again)"
+                sync_file "$dir/$to"
+                [[ $(state_of "$dir/$to") == "$want" ]] ||
+                    die "$(tilde "$path") changed while it was moved: it's as it was then in $(tilde "$dir/$to"); stopped ($again)"
+                seam "${path##*/}" archived ;;
             putback)
                 # A new temporary file (created exclusively, and recorded in
                 # restore.tsv before it's written), filled from the backup.
@@ -1647,8 +2169,24 @@ restore_main() {
                     die "couldn't move $(tilde "$path") back (something is in the way); stopped ($again)" ;;
         esac || die "couldn't $what $(tilde "$path"); stopped ($again)"
     done
+    rmdir -- "$dir/removing" 2>/dev/null || true
+    # Nothing keeps a program from starting while this runs, so look once more:
+    # at what runs, and at what was moved (unless it's what was moved back).
+    pause restore end
+    running=$(shell_running "$source")
+    [[ -z $running ]] || die "${running%%$'\n'*}. It was started while restoring, and may write its settings again: everything is undone, but $(tilde "$dir") isn't marked restored. Once that's quit, run --restore again to finish"
+    for s in "${moves[@]}"; do
+        IFS=$US read -r what id path want to <<<"$s"
+        for t in "${backs[@]}"; do [[ $path == "$t" || $path == "$t"/* ]] && continue 2; done
+        [[ ! -e $path && ! -L $path ]] ||
+            die "$(tilde "$path") was written again while restoring: quit what writes it (the shell, or matugen), then run --restore again to finish"
+    done
     date -u +%Y-%m-%dT%H:%M:%SZ >"$dir/restored"
     info "Restored. The backups stay in $(tilde "$dir") until you remove the folder."
+    if [[ -d $dir/archive ]]; then
+        info "It also has the shell's settings and colours as you had them, by their paths from your home: $(tilde "$dir/archive"). Copy out any you want before removing it."
+    fi
+    if [[ -d $dir/removing ]]; then warn "$left_over"; fi
 }
 
 # Which compositors to set up: the ones asked for, else the ones there are,
