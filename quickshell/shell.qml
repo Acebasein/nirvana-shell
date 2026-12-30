@@ -62,8 +62,18 @@ ShellRoot {
         // DNS set from the edge line is kept an eye on (a notification if
         // it stops answering).
         Services.Dns.watch = false
-        // Isolated clipboard history (Omarchy test branch).
+        // Clipboard history, if it's turned on (Customizer, Opening).
         Services.ClipboardHistory.start()
+        if (!Services.Compositor.isNiri && !Services.Compositor.isHyprland)
+            lostTimer.start()
+    }
+
+    // Once the notifications are up.
+    Timer {
+        id: lostTimer
+        interval: 3000
+        onTriggered: Quickshell.execDetached(["notify-send", "-a", "Nirvana Shell", "-i", "dialog-warning", "Can't reach niri or Hyprland",
+            "The shell was started without the session's environment, so workspaces and window features don't work. Quit it, and start it from a terminal inside the session."])
     }
 
     // The control centre's ways into the other panels.
@@ -1944,13 +1954,12 @@ ShellRoot {
         }
     }
 
-    // Isolated clipboard history (Omarchy test branch).
+    // Clipboard history (services/ClipboardHistory): off until it's turned on.
     IpcHandler {
         target: "clipboardHistory"
 
         function status(): string {
             return JSON.stringify({
-                isolatedRice: Services.ClipboardHistory.inRice,
                 enabled: Services.ClipboardHistory.historyEnabled,
                 collecting: Services.ClipboardHistory.collecting,
                 textWatcher: Services.ClipboardHistory.textRunning,
@@ -1959,8 +1968,7 @@ ShellRoot {
         }
 
         function setEnabled(on: bool): string {
-            if (!Services.ClipboardHistory.setEnabled(on))
-                return "Clipboard capture is only managed in the isolated rice.";
+            Services.ClipboardHistory.setEnabled(on);
             return status();
         }
     }

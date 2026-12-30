@@ -65,8 +65,6 @@ Other distributions aren't supported.
   that way fail unless you run an agent of your own.
 - The AI chat and the anime, manga and novel readers haven't had a
   security review.
-- Screenshots don't work on Hyprland yet.
-- Clipboard history isn't collected outside the isolated test environment.
 - The installer's `--update` is disabled.
 - Fractional scaling and mixed-DPI monitors aren't tested.
 
@@ -76,7 +74,8 @@ The full list is under
 ### Good to know
 
 - Window styling, desktop effects, Firefox theming and the Workspace Disc
-  are optional, and off until you turn them on.
+  are optional, and off until you turn them on. So is clipboard history,
+  which keeps what you copy on disk.
 - Edge Line and Companion use a shared home display.
 - Wallhaven API keys are configured individually by users.
 

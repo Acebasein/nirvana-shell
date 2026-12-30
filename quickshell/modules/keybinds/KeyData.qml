@@ -246,7 +246,7 @@ Singleton {
 
     // ── Lua ──────────────────────────────────────────────────────────────────
 
-    // A Lua literal, long-bracketed like the config's grimblast commands
+    // A Lua literal, long-bracketed like the config's commands
     // when it has quotes or backslashes in it.
     function luaString(s) {
         s = String(s);
@@ -349,7 +349,7 @@ Singleton {
         { label: "Play / pause", icon: "play_pause", cmd: "playerctl play-pause" },
         { label: "Next track", icon: "skip_next", cmd: "playerctl next" },
         { label: "Previous", icon: "skip_previous", cmd: "playerctl previous" },
-        { label: "Screenshot area", icon: "screenshot_region", cmd: "grimblast copy area" },
+        { label: "Screenshot area", icon: "screenshot_region", cmd: "~/.config/quickshell/scripts/screenshot copy area" },
         { label: "Lock", icon: "lock", cmd: "quickshell -p ~/.config/quickshell/Lock.qml" }
     ]
 

@@ -368,7 +368,7 @@ def describe_exec(cmd):
         return f"{name} · {words(fn)}{' ' + rest if rest else ''}", "shell", glyph, "", "ipc"
     if re.search(r"\b(qs|quickshell)\s+-p\s+\S*Lock\.qml", c):
         return "Lock screen", "shell", "lock", "", "exec"
-    if c.startswith("grimblast"):
+    if re.match(r"(\S*/scripts/screenshot|grimblast)\s", c):
         if re.search(r"\bcopy\b", c):
             return "Screenshot to clipboard", "system", "content_copy", "", "exec"
         what = ("screen" if re.search(r"\b(output|screen)\b", c) else "area" if re.search(r"\barea\b", c)
@@ -649,7 +649,7 @@ def list_binds():
 
 def lua_string(s):
     """A Lua literal for s: quoted, or a long bracket when it has quotes,
-    backslashes or newlines (as the config writes its grimblast commands)."""
+    backslashes or newlines (as the config writes its commands)."""
     if not re.search(r'["\\\n\r]', s):
         return '"' + s + '"'
     eq = ""

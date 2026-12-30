@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# What the clipboard panel (modules/clipboard) keeps in files, and clearing
+# the history (services/ClipboardHistory.qml).
+#
+#     clipboard thumbs ID...    pictures of these entries, for the list: an
+#                               "ID<tab>FILE" line for each one made
+#     clipboard drag ID EXT     an entry as a file to drag out; its path
+#     clipboard wipe            clears the history, and those files with it
+#
+# IDs are cliphist's. The files are in quickshell-clipboard in the session's
+# own folder ($XDG_RUNTIME_DIR), if that's really private: yours, no link, and
+# closed to everybody else. If it isn't there are none, never anywhere else.
+#
+# Exits 0 if it worked, 1 if not (after a wipe: the history is still there),
+# 2 if called wrongly, 3 without a private folder, and 100 if the history was
+# cleared but its files couldn't be.
+
+umask 077
+
+usage() {
+    echo "usage: clipboard thumbs ID..." >&2
+    echo "       clipboard drag ID EXT" >&2
+    echo "       clipboard wipe" >&2
+    exit 2
+}
+
+# A wipe that went wrong is said on screen too.
+fail() { # why [code]
+    echo "clipboard: $1" >&2
+    notify-send -a Clipboard -i dialog-warning "Couldn't clear the clipboard history" "$1" 2>/dev/null
+    exit "${2:-1}"
+}
+
+# A folder of yours that nobody else can look into.
+own() {
+    [[ -d $1 && ! -L $1 && $(stat -c '%u %a' -- "$1" 2>/dev/null) == "$EUID 700" ]]
+}
+
+# The private folder, into `dir` (made if it isn't there yet).
+dir=
+private() {
+    local base=${XDG_RUNTIME_DIR%/} d
+    # (a line or a tab in it would break what's printed)
+    [[ $base == /* && $base != *[[:cntrl:]]* ]] && own "$base" || return 1
+    d=$base/quickshell-clipboard
+    [[ -e $d || -L $d ]] || mkdir -m 700 -- "$d" 2>/dev/null
+    own "$d" && dir=$d
+}
+
+# Whoever makes files holds the lock with the others that do, a wipe alone:
+# it waits for them, and what they made goes too. The decoders have it from
+# here (fd 9), so that holds even if the panel's closing killed this script.
+lock() { # flock's options
+    { exec 9>"$dir/lock"; } 2>/dev/null && flock "$@" 9
+}
+
+# Entry ID into FILE, whole or not at all.
+decode() {
+    local part=$2.$BASHPID
+    if printf '%s\t\n' "$1" | cliphist decode >"$part" 2>/dev/null && [[ -s $part ]] && mv -f -- "$part" "$2"; then
+        return
+    fi
+    rm -f -- "$part" "$2"
+    return 1
+}
+
+case $1 in
+    thumbs)
+        shift
+        (($#)) || usage
+        for id; do [[ $id =~ ^[0-9]+$ ]] || usage; done
+        private || exit 3
+        lock -s || exit 1
+        # The ones no longer asked for.
+        for f in "$dir"/thumb-*; do
+            f=${f##*/thumb-}
+            [[ " $* " == *" ${f%%.*} "* ]] || rm -f -- "$dir/thumb-$f"
+        done
+        for id; do decode "$id" "$dir/thumb-$id.png" & done
+        wait
+        for id; do
+            [[ ! -s $dir/thumb-$id.png ]] || printf '%s\t%s\n' "$id" "$dir/thumb-$id.png"
+        done
+        ;;
+    drag)
+        [[ $# == 3 && $2 =~ ^[0-9]+$ && $3 =~ ^[a-z]+$ ]] || usage
+        private || exit 3
+        lock -s || exit 1
+        # Those from earlier go after an hour: a drop target may read the file
+        # well after the drop (an upload, say).
+        find "$dir" -maxdepth 1 -name 'drag-*' -type f -mmin +60 -delete 2>/dev/null
+        decode "$2" "$dir/drag-$2.$3" || exit 1
+        printf '%s\n' "$dir/drag-$2.$3"
+        ;;
+    wipe)
+        [[ $# == 1 ]] || usage
+        command -v cliphist >/dev/null || fail "cliphist isn't installed"
+        if private; then
+            lock -x -w 10 || fail "Its previews are still being made. Try again in a moment."
+        fi
+        why=$(cliphist wipe 2>&1) || fail "${why:-cliphist gave no reason}"
+        [[ -z $dir ]] || rm -f -- "$dir"/thumb-* "$dir"/drag-* 2>/dev/null ||
+            fail "The history is cleared, but not all of its previews: see $dir" 100
+        ;;
+    *) usage ;;
+esac
