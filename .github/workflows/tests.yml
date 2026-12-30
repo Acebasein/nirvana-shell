@@ -96,6 +96,13 @@ jobs:
       - name: Updates service tests
         run: node quickshell/tests/updates-service.js
 
+      # With stand-ins for the compositors, the capture tools and cliphist.
+      - name: Screenshot and clipboard tests
+        run: |
+          bash quickshell/tests/screenshot.sh
+          bash quickshell/tests/clipboard.sh
+          node quickshell/tests/clipboard-panel.js
+
       # The starter configs, as text (lua and niri are in the Arch job).
       - name: Starter config tests
         run: |

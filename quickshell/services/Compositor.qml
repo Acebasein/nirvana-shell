@@ -15,20 +15,23 @@ import Quickshell.Hyprland as Hypr
 // manager, desktop themes leave the windows to niri's config, and the
 // workspace overview is niri's own.
 //
-// Anything that isn't niri is taken for Hyprland.
+// Started outside of both (over SSH, or by a service without the session's
+// environment) it's neither: isNiri and isHyprland are false, and shell.qml
+// says so.
 Singleton {
     id: root
 
     // Both can be set (one started inside the other, or a variable left over
     // from an earlier session): then the desktop's name says which.
+    // (scripts/screenshot does the same.)
     readonly property bool isNiri: {
         if (!Quickshell.env("NIRI_SOCKET"))
             return false;
         return !Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")
             || String(Quickshell.env("XDG_CURRENT_DESKTOP") ?? "").toLowerCase().split(":").includes("niri");
     }
-    readonly property bool isHyprland: !root.isNiri
-    readonly property string name: root.isNiri ? "niri" : "Hyprland"
+    readonly property bool isHyprland: !root.isNiri && !!Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")
+    readonly property string name: root.isNiri ? "niri" : root.isHyprland ? "Hyprland" : "your compositor"
 
     // ── What it can do ───────────────────────────────────────────────────────
     // Options set while it runs: the customizer's window settings, and a
@@ -79,8 +82,12 @@ Singleton {
 
     // Monitor-local workspace views. Keep the original focused/global
     // API for the disc, overview, customizer, and untested Niri paths.
+    // (Without the empty one niri keeps at the end, as on Hyprland: only
+    // those in use, and the focused one.)
     function workspaceIdsOnMonitor(monitorName) {
-        if (root.isNiri || !monitorName)
+        if (root.isNiri)
+            return root.workspaceIds.filter(id => id === root.focusedId || root.occupied(id));
+        if (!monitorName)
             return root.workspaceIds;
         return Hypr.Hyprland.workspaces.values
             .filter(w => w.id > 0 && w.monitor?.name === monitorName)

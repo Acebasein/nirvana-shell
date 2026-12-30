@@ -12,6 +12,11 @@
 # the cache as a draft until Save (or Save as) on the toast or in the editor
 # moves it into the folder. An area selection escaped takes nothing. notify
 # announces a file that's already there.
+#
+# Exits 0 (escaped too), or 1 if it failed (a notification says why).
+# If copysave saves it but can't copy it, that's still 0: the file is kept,
+# and its notification says "Screenshot saved, but not copied". With copy,
+# which has nothing else to show for it, it's a failure.
 
 dir=${SCREENSHOT_DIR:-$HOME/Pictures/screenshots}
 drafts=${XDG_CACHE_HOME:-$HOME/.cache}/quickshell/screenshots
@@ -20,34 +25,97 @@ drafts=${XDG_CACHE_HOME:-$HOME/.cache}/quickshell/screenshots
 on_niri() {
     [[ -n $NIRI_SOCKET ]] && { [[ -z $HYPRLAND_INSTANCE_SIGNATURE ]] || [[ ${XDG_CURRENT_DESKTOP,,} =~ (^|:)niri(:|$) ]]; }
 }
-
-# grimblast for niri: take save|copysave TARGET FILE.
-niri_shot() {
-    local how=$1 target=$2 file=$3 area out i
-    case $target in
-        area)
-            area=$(slurp) || return 1
-            # (slurp's own frame off the screen first)
-            sleep 0.1
-            grim -g "$area" "$file" || return 1 ;;
-        output)
-            out=$(niri msg -j focused-output | jq -r '.name // empty')
-            grim ${out:+-o "$out"} "$file" || return 1 ;;
-        screen)
-            grim "$file" || return 1 ;;
-        active)
-            # niri pictures the window itself (and copies it as well): it
-            # doesn't say where on the screen a window is. The file comes a
-            # moment after.
-            niri msg action screenshot-window --path "$file" >/dev/null || return 1
-            for ((i = 0; i < 40; i++)); do
-                [[ -s $file && $(tail -c 8 "$file" | head -c 4) == IEND ]] && return 0
-                sleep 0.05
-            done
-            return 1 ;;
-    esac
-    [[ $how != copysave ]] || wl-copy --type image/png <"$file"
+on_hyprland() {
+    ! on_niri && [[ -n $HYPRLAND_INSTANCE_SIGNATURE ]]
 }
+
+# No shot, and why: said on screen too, since a key press shows no terminal.
+fail() {
+    [[ -z $file ]] || rm -f -- "$file"
+    echo "screenshot: $1" >&2
+    notify-send -a Screenshot -i dialog-warning "Couldn't take the screenshot" "$1" 2>/dev/null
+    exit 1
+}
+need() {
+    local t
+    for t; do command -v "$t" >/dev/null || fail "$t isn't installed"; done
+}
+
+# An area picked with the mouse, into `area`. On Hyprland a click takes the
+# window under it (slurp gets the ones in sight as boxes; niri doesn't say
+# where its windows are). They're only rectangles, though: where they overlap
+# slurp takes the smallest, on top or not, and the shot is that part of the
+# screen, with whatever covers it. Escaped, that's the end of it, without a
+# word.
+pick() {
+    local why boxes=
+    need slurp
+    if on_hyprland && command -v jq >/dev/null; then
+        boxes=$(jq -rn --argjson m "$(hyprctl monitors -j)" --argjson c "$(hyprctl clients -j)" '
+            def key: .address // .name | select(. != "");
+            [$m[] | .activeWorkspace, .specialWorkspace | key] as $shown
+            | $c[] | select(.mapped and (.hidden | not) and (.workspace | key | IN($shown[])))
+            | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"' 2>/dev/null)
+    fi
+    why=$(mktemp) || fail "no room for a temporary file"
+    # (an empty line isn't a box to slurp, but an error)
+    if area=$(printf '%s' "$boxes" | slurp 2>"$why"); then
+        rm -f "$why"
+        # (slurp's own frame off the screen first)
+        sleep 0.1
+    elif [[ ! -s $why ]] || grep -qi cancel "$why"; then
+        rm -f "$why"
+        exit 0
+    else
+        boxes=$(tail -n 1 "$why")
+        rm -f "$why"
+        fail "slurp: $boxes"
+    fi
+}
+
+shoot() { # grim's options
+    local why
+    need grim
+    why=$(grim "$@" "$file" 2>&1) && [[ -s $file ]] || fail "${why:-grim made no picture}"
+}
+
+# Take TARGET into $file.
+take() {
+    local area out i
+    case $1 in
+        area)
+            pick
+            shoot -g "$area" ;;
+        output)
+            need jq
+            if on_niri; then
+                out=$(niri msg -j focused-output 2>/dev/null | jq -r '.name // empty')
+            elif on_hyprland; then
+                out=$(hyprctl monitors -j 2>/dev/null | jq -r '.[] | select(.focused) | .name')
+            fi
+            [[ -n $out ]] || fail "$lost"
+            shoot -o "$out" ;;
+        screen)
+            shoot ;;
+        active)
+            if on_niri; then
+                # niri pictures the window itself (and copies it as well).
+                # The file comes a moment after.
+                niri msg action screenshot-window --path "$file" >/dev/null 2>&1 || fail "niri didn't picture the window"
+                for ((i = 0; i < 40; i++)); do
+                    [[ -s $file && $(tail -c 8 "$file" | head -c 4) == IEND ]] && return
+                    sleep 0.05
+                done
+                fail "no window is focused"
+            fi
+            on_hyprland || fail "$lost"
+            need jq
+            area=$(hyprctl activewindow -j 2>/dev/null | jq -r 'select(.size) | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"')
+            [[ -n $area ]] || fail "no window is focused"
+            shoot -g "$area" ;;
+    esac
+}
+lost="can't reach niri or Hyprland from here: start the shell from inside the session"
 
 usage() {
     echo "usage: screenshot save|copysave|copy [output|area|active|screen]" >&2
@@ -116,26 +184,26 @@ esac
 target=${2:-output}
 [[ $target =~ ^(output|area|active|screen)$ ]] || usage
 
+file=
+folder=$dir
 if [[ $1 == copy ]]; then
-    mkdir -p "$drafts"
+    folder=$drafts
     # Drafts nobody saved go after a day.
     find "$drafts" -maxdepth 1 -name '*.png' -mmin +1440 -delete 2>/dev/null
-    file=$drafts/screenshot_$(date +%Y-%m-%d_%H-%M-%S).png
-else
-    mkdir -p "$dir"
-    file=$dir/screenshot_$(date +%Y-%m-%d_%H-%M-%S).png
 fi
+mkdir -p "$folder" 2>/dev/null && [[ -w $folder ]] || fail "can't write to $folder"
+name=$folder/screenshot_$(date +%Y-%m-%d_%H-%M-%S)
+new=$name.png i=1
 # Two in the same second keep both.
-base=${file%.png} i=1
-while [[ -e $file ]]; do
-    file=$base-$((i++)).png
+while [[ -e $new ]]; do
+    new=$name-$((i++)).png
 done
+file=$new
 
+take "$target"
 # (copy keeps a file too, for the editor)
-how=$([[ $1 == copy ]] && echo copysave || echo "$1")
-if on_niri; then
-    niri_shot "$how" "$target" "$file" || exit 0
-else
-    grimblast "$how" "$target" "$file" >/dev/null || exit 0
+if [[ $1 != save ]] && ! wl-copy --type image/png <"$file" >/dev/null 2>&1; then
+    [[ $1 == copy ]] && fail "it couldn't be copied (wl-copy)"
+    summary="Screenshot saved, but not copied"
 fi
 announce "$file" "$summary"

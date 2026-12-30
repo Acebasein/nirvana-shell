@@ -70,7 +70,12 @@ Item {
     // ── Clipboard data ────────────────────────────────────────────────────────
 
     property var clipAllEntries: []
+    // Pictures of the first 20 images, by cliphist's id: files of
+    // scripts/clipboard's, in a private folder (none without one).
+    property var thumbs: ({})
     property int _thumbGen: 0
+    // The list being read is from before a wipe: read it again.
+    property bool _stale: false
 
     readonly property var clipFiltered: {
         const q = searchText.trim().toLowerCase()
@@ -107,8 +112,7 @@ Item {
         panel.x = root.width
         scrim.opacity = 0
         openAnim.restart()
-        _clipBuf = ""
-        loadClipboard.running = true
+        reload()
     }
 
     function close() {
@@ -117,6 +121,77 @@ Item {
 
     // ── Processes ─────────────────────────────────────────────────────────────
 
+    function reload() {
+        if (loadClipboard.running) {
+            root._stale = true
+            return
+        }
+        root._clipBuf = ""
+        loadClipboard.running = true
+    }
+
+    function _loaded(code) {
+        if (root._stale) {
+            root._stale = false
+            root.reload()
+            return
+        }
+        // (one that can't be read isn't an empty one)
+        if (code !== 0)
+            return
+        const lines = root._clipBuf.split("\n").filter(l => l.trim() !== "")
+        const entries = lines.map((line, idx) => {
+            const tab     = line.indexOf("\t")
+            const preview = tab === -1 ? line : line.substring(tab + 1).replace(/\s+/g, " ").trim()
+            const isImg   = preview.startsWith("[[ binary data") || preview.startsWith("[[ img")
+            const fmt     = isImg ? preview.match(/\b(png|jpe?g|gif|webp|bmp|svg)\b/) : null
+            return {
+                lineIdx:   idx + 1,
+                clipId:    tab === -1 ? "" : line.substring(0, tab).trim(),
+                ext:       fmt ? fmt[1].replace("jpeg", "jpg") : "png",
+                preview:   isImg ? "Image" : preview,
+                isImage:   isImg
+            }
+        })
+        root.clipAllEntries = entries
+        const ids = entries.filter(e => e.isImage && /^\d+$/.test(e.clipId)).slice(0, 20).map(e => e.clipId)
+        if (ids.length > 0) {
+            thumbDecoder.command = [root._script, "thumbs"].concat(ids)
+            thumbDecoder.running = true
+        }
+    }
+
+    function _thumbed(code, text) {
+        if (code === 3)
+            console.warn("clipboard: no previews, as $XDG_RUNTIME_DIR isn't a private folder")
+        const made = {}
+        for (const line of text.split("\n")) {
+            const tab = line.indexOf("\t")
+            if (code === 0 && tab > 0)
+                made[line.substring(0, tab)] = root._fileUrl(line.substring(tab + 1))
+        }
+        root.thumbs = made
+        root._thumbGen++
+    }
+
+    // The history was cleared, or it couldn't be (scripts/clipboard says why
+    // in a notification): then what's there stays on show.
+    function _wiped(cleared) {
+        if (cleared) {
+            root.clipAllEntries = []
+            root.thumbs = {}
+            root._dragKey = ""
+            root._dragReady = false
+        }
+        root.reload()
+    }
+
+    readonly property string _script: Quickshell.shellPath("scripts/clipboard")
+
+    function _fileUrl(path) {
+        return "file://" + path.split("/").map(encodeURIComponent).join("/")
+    }
+
     Process {
         id: loadClipboard
         command: ["cliphist", "list"]
@@ -124,50 +199,21 @@ Item {
         stdout: SplitParser {
             onRead: line => { root._clipBuf += line + "\n" }
         }
-        onExited: {
-            const lines = root._clipBuf.split("\n").filter(l => l.trim() !== "")
-            const entries = lines.map((line, idx) => {
-                const tab     = line.indexOf("\t")
-                const preview = tab === -1 ? line : line.substring(tab + 1).replace(/\s+/g, " ").trim()
-                const isImg   = preview.startsWith("[[ binary data") || preview.startsWith("[[ img")
-                const fmt     = isImg ? preview.match(/\b(png|jpe?g|gif|webp|bmp|svg)\b/) : null
-                return {
-                    lineIdx:   idx + 1,
-                    clipId:    tab === -1 ? "" : line.substring(0, tab).trim(),
-                    ext:       fmt ? fmt[1].replace("jpeg", "jpg") : "png",
-                    preview:   isImg ? "Image" : preview,
-                    isImage:   isImg,
-                    thumbPath: isImg ? "/tmp/qs_clip_thumb_" + (idx + 1) + ".png" : ""
-                }
-            })
-            root.clipAllEntries = entries
-            const imgs = entries.filter(e => e.isImage).slice(0, 20)
-            if (imgs.length > 0) {
-                const cmd = imgs.map(e =>
-                    "cliphist list | sed -n '" + e.lineIdx + "p' | cliphist decode > " + e.thumbPath
-                ).join(" & ")
-                thumbDecoder.command = ["bash", "-c", cmd + " & wait"]
-                thumbDecoder.running = true
-            }
-        }
+        onExited: code => root._loaded(code)
     }
 
     Process {
         id: thumbDecoder
         running: false
-        onExited: {
-            root._thumbGen++
-            const t = root.clipAllEntries
-            root.clipAllEntries = []
-            root.clipAllEntries = t
-        }
+        stdout: StdioCollector { id: thumbOut }
+        onExited: code => root._thumbed(code, thumbOut.text)
     }
 
-    Process {
-        id: wipeProcess
-        command: ["cliphist", "wipe"]
-        running: false
-        onExited: { root.clipAllEntries = []; root._clipBuf = "" }
+    // (cleared by the service: the panel's own processes are killed when it
+    // closes)
+    Connections {
+        target: Services.ClipboardHistory
+        function onWiped(cleared) { root._wiped(cleared) }
     }
 
     function pasteClipEntry(entry) {
@@ -190,7 +236,6 @@ Item {
     property string _dragKey:   ""
     property bool   _dragReady: false
     property var    _dragMime:  ({})
-    readonly property string _dragDir: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/qs-clip-drag"
 
     function prepareDrag(entry) {
         if (!entry || !/^\d+$/.test(entry.clipId)) return
@@ -199,19 +244,9 @@ Item {
         _dragKey = key
         _dragReady = false
         _dragMime = {}
-        const decode = "printf '%s\\t\\n' " + key + " | cliphist decode"
-        if (entry.isImage) {
-            const f = _dragDir + "/clip-" + key + "." + entry.ext
-            dragPrep.target = f
-            // Files from earlier drags go after an hour: a drop target may
-            // read the file well after the drop (an upload, say).
-            dragPrep.command = ["bash", "-c",
-                "mkdir -p '" + _dragDir + "' && find '" + _dragDir + "' -type f -mmin +60 -delete; "
-                + "[ -s '" + f + "' ] || " + decode + " > '" + f + "'"]
-        } else {
-            dragPrep.target = ""
-            dragPrep.command = ["bash", "-c", decode]
-        }
+        dragPrep.image = entry.isImage
+        dragPrep.command = entry.isImage ? [root._script, "drag", key, entry.ext]
+            : ["bash", "-c", "printf '%s\\t\\n' " + key + " | cliphist decode"]
         dragPrep.key = key
         dragPrep.running = true
     }
@@ -219,15 +254,18 @@ Item {
     Process {
         id: dragPrep
         property string key:    ""
-        property string target: ""
+        property bool   image:  false
         running: false
         stdout: StdioCollector { id: dragPrepOut }
         onExited: code => {
             if (key !== root._dragKey || code !== 0) return
-            if (target !== "") {
-                root._dragMime = { "text/uri-list": "file://" + target + "\r\n" }
+            const t = dragPrepOut.text
+            if (image) {
+                // (not an earlier press's, still being made when this began)
+                const f = t.replace(/\n$/, "")
+                if (!f.includes("/drag-" + key + ".")) return
+                root._dragMime = { "text/uri-list": root._fileUrl(f) + "\r\n" }
             } else {
-                const t = dragPrepOut.text
                 if (t === "") return
                 root._dragMime = { "text/plain": t, "text/plain;charset=utf-8": t }
             }
@@ -380,7 +418,7 @@ Item {
                         MouseArea {
                             id: wipeMA; anchors.fill: parent
                             hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                            onClicked: wipeProcess.running = true
+                            onClicked: Services.ClipboardHistory.wipe()
                             ToolTip.visible: containsMouse
                             ToolTip.text: "Wipe clipboard history"
                             ToolTip.delay: 500
@@ -639,8 +677,8 @@ Item {
                             Image {
                                 id: thumbImg
                                 anchors.fill: parent
-                                source: entry && entry.isImage && entry.thumbPath !== ""
-                                    ? "file://" + entry.thumbPath + "?gen=" + root._thumbGen : ""
+                                source: entry && entry.isImage && root.thumbs[entry.clipId]
+                                    ? root.thumbs[entry.clipId] + "?gen=" + root._thumbGen : ""
                                 fillMode: Image.PreserveAspectCrop
                                 // Decoded at the row's size: a screenshot in the
                                 // history is otherwise held at full resolution.
@@ -721,9 +759,38 @@ Item {
                         }
                         StyledText {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: root.clipAllEntries.length === 0 ? "No clipboard history" : "No matches"
+                            text: root.clipAllEntries.length > 0 ? "No matches"
+                                : Services.ClipboardHistory.historyEnabled ? "Nothing copied yet" : "Clipboard history is off"
                             font { pixelSize: 13; family: "Noto Sans" }
                             color: Colors.on_surface_variant; opacity: 0.55
+                        }
+                        // Off: what turning it on means, and the button.
+                        StyledText {
+                            visible: turnOn.visible
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: 260
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
+                            text: "It keeps what you copy on disk. Apps can mark passwords so they're left out, but not all do."
+                            font { pixelSize: 11; family: "Noto Sans" }
+                            color: Colors.on_surface_variant; opacity: 0.55
+                        }
+                        ClickableRect {
+                            id: turnOn
+                            visible: !Services.ClipboardHistory.historyEnabled && root.clipAllEntries.length === 0
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: turnOnText.implicitWidth + 32; height: 32; radius: 16
+                            color: turnOn.hovered ? Colors.primary : Colors.primary_container
+                            Behavior on color { ColorAnimation { duration: 140 } }
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: Services.ClipboardHistory.setEnabled(true)
+                            StyledText {
+                                id: turnOnText
+                                anchors.centerIn: parent
+                                text: "Turn on"
+                                font { pixelSize: 12; family: "Noto Sans" }
+                                color: turnOn.hovered ? Colors.on_primary : Colors.on_primary_container
+                            }
                         }
                     }
                 }

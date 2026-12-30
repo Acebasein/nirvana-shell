@@ -640,7 +640,7 @@ Singleton {
         { id: "t-terminal", name: "Terminal", icon: "terminal", cmd: "kitty" },
         { id: "t-files", name: "Files", icon: "folder", cmd: "thunar" },
         { id: "t-browser", name: "Browser", icon: "language", cmd: "firefox" },
-        { id: "t-shot", name: "Screenshot", icon: "screenshot_region", cmd: "grimblast copy area" },
+        { id: "t-shot", name: "Screenshot", icon: "screenshot_region", cmd: "~/.config/quickshell/scripts/screenshot copy area" },
         { id: "t-wall", name: "Wallpapers", icon: "wallpaper", cmd: "qs ipc call wallpaper toggle" },
         { id: "t-control", name: "Control", icon: "tune", cmd: "qs ipc call controlCenter changeVisible" },
         { id: "t-clip", name: "Clipboard", icon: "content_paste", cmd: "qs ipc call clipboardManager changeVisible" },
@@ -777,6 +777,9 @@ Singleton {
             adapter.tricks = defaultTricks.slice();
             adapter.seeded = true;
         }
+        // The screenshot trick as it was taught before: grimblast isn't installed.
+        if ((adapter.tricks || []).some(t => t.cmd === "grimblast copy area"))
+            adapter.tricks = adapter.tricks.map(t => t.cmd === "grimblast copy area" ? Object.assign({}, t, { cmd: defaultTricks.find(d => d.id === "t-shot").cmd }) : t);
         greetTimer.start();
     }
 

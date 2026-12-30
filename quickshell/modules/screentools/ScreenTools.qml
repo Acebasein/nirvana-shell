@@ -236,7 +236,7 @@ Item {
                     onExited: hoveredScreenshot = false
                     onClicked: {
                             // (the panel goes first, out of the shot)
-                            Quickshell.execDetached(["sh", "-c", "qs ipc call systemPanel toggle && \"$0\" copysave area", Quickshell.shellPath("scripts/screenshot")])
+                            Quickshell.execDetached(["sh", "-c", "qs ipc call systemPanel toggle; \"$0\" copysave area", Quickshell.shellPath("scripts/screenshot")])
                             screenshotFlash.opacity = 1.0
                         }
                 }

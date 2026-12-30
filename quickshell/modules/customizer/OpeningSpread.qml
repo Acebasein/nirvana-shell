@@ -199,16 +199,13 @@ Spread {
             onClicked: spread.op.reset()
         }
 
-        // Isolated clipboard history (Omarchy test branch).
         Entry {
             width: parent.width
             label: "Clipboard history"
-            note: "Collect copied text and images while the rice is running. Copies marked sensitive are ignored, but not every app marks secrets. Turn off before copying unmarked secrets. Existing entries remain until cleared in Clipboard Manager."
-            dim: !Services.ClipboardHistory.inRice
-            enabled: Services.ClipboardHistory.inRice
+            note: "Keep copied text and images for the clipboard panel, on disk, while the shell runs. Copies marked sensitive are ignored, but not every app marks secrets. Turn off before copying unmarked secrets. Existing entries remain until cleared in the clipboard panel."
 
             InkSwitch {
-                checked: Services.ClipboardHistory.inRice && Services.ClipboardHistory.historyEnabled
+                checked: Services.ClipboardHistory.historyEnabled
                 onToggled: Services.ClipboardHistory.setEnabled(!Services.ClipboardHistory.historyEnabled)
             }
         }

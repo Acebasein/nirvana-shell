@@ -171,7 +171,7 @@ What this preview doesn't do yet, or hasn't been checked for:
 
 **Features**
 
-- **Clipboard history isn't collected** (see [Clipboard Manager](#clipboard-manager)).
+- **Clipboard history is off** until you turn it on (see [Clipboard Manager](#clipboard-manager)).
 - **`./install.sh --update` is disabled** (see [Updating](#updating)).
 - **Three fonts are missing.** Astral names `ESPACION`, and Neon Noir `Fragile Bombers` and `KogniGear`. We don't know their licences, so they aren't included or downloaded, and parts of those themes show other type.
 
@@ -269,12 +269,10 @@ The starters turn on only these keys. The rest are in the same file, commented o
 | SUPER + arrows | Move the focus |
 | SUPER + 1–0, SUPER + SHIFT + 1–0 | Go to a workspace; send the window there |
 | SUPER + left or right mouse button | Move or resize the window |
-| Print, SHIFT + Print, CTRL + Print | Screenshot of the screen; of an area; of an area, to the clipboard. On niri, ALT + Print takes the window |
+| Print, SHIFT + Print, CTRL + Print | Screenshot of the screen; of an area; of an area, to the clipboard. On Hyprland a click takes the window under it; on niri, ALT + Print takes the window |
 | Volume, brightness and media keys | As labelled |
 | SUPER + M | Leaves the session. **Hyprland quits at once, without asking**, and unsaved work is lost; niri asks first |
 | SUPER + Escape (niri) | Gets the keys back from an app that has taken them all |
-
-Hyprland screenshots don't work yet in this preview: the script needs `grimblast`, which isn't installed.
 
 #### With your own config
 
@@ -559,10 +557,15 @@ Every screenshot is followed by a notification with the shot across it. Click it
 | Keys | Takes |
 |---|---|
 | **Print** | the focused screen, saved |
-| **SHIFT + Print** | an area or a window, saved |
-| **CTRL + Print** | an area or a window, only to the clipboard |
+| **SHIFT + Print** | an area, saved; on Hyprland, a click takes the window under it |
+| **CTRL + Print** | the same, only to the clipboard |
+| **ALT + Print** (niri) | the focused window, saved |
 
-Shots are saved in `~/Pictures/screenshots` as `screenshot_<date>_<time>.png` (set `SCREENSHOT_DIR` in Hyprland's environment for another folder). The System panel's *Screenshot* button saves an area and copies it as well. A shot taken only to the clipboard waits in `~/.cache/quickshell/screenshots` until **Save** or **Save as** on its toast, or Save in the editor, moves it into the folder; ones never saved are cleared after a day.
+These are the starter configs' keys. With a config of your own, bind `~/.config/quickshell/scripts/screenshot` as in `references/`; until then Print does what your config has it do (niri's own tool, for one, saves to `~/Pictures/Screenshots`). Escape cancels an area. If a shot can't be taken, a notification says why. If it was saved but couldn't be copied as well, the file is kept and the notification says *Screenshot saved, but not copied*.
+
+On Hyprland, a window's shot is the part of the screen it takes up, with anything that covers it (a floating window, say). Where windows overlap, a click takes the smallest one there, even if another is on top; drag an area, or bring the window to the front, if that's not the one you want. Tiled windows don't overlap, so there it doesn't matter.
+
+Shots are saved in `~/Pictures/screenshots` as `screenshot_<date>_<time>.png` (set `SCREENSHOT_DIR` in your compositor's environment for another folder). The System panel's *Screenshot* button saves an area and copies it as well. A shot taken only to the clipboard waits in `~/.cache/quickshell/screenshots` until **Save** or **Save as** on its toast, or Save in the editor, moves it into the folder; ones never saved are cleared after a day.
 
 **The editor** covers the screen, on the desktop theme's frame. Above: the folder and the file's name, to change, the size it'll be, and Delete (to the bin), Copy and Save. Below: the tools, the colour, size and fill, and undo/redo.
 - **Tools** — select (V), pen (P), highlighter (H), line (L), arrow (A), box (R), ellipse (O), text (T), numbered steps (N), pixelate (B) and crop (C). Shift keeps a stroke straight, turns a line in steps of 15° and makes a box square. F fills boxes and ellipses and puts text on a label; 1–3 pick the size.
@@ -638,13 +641,15 @@ Features:
 
 | Tab | Content |
 |---|---|
-| Clipboard | Clipboard history, from `cliphist` (**nothing collects it yet**, see below) |
+| Clipboard | Clipboard history, from `cliphist` (**off** until you turn it on, see below) |
 | Emoji | Full emoji picker backed by `files/emoji.json` with category filter + search |
 | Kaomoji | Kaomoji list backed by `files/kaomoji.json` with search |
 
 Selecting any item copies it to the clipboard.
 
-Clipboard history isn't collected in this preview: the shell only does so in its isolated test environment, until it has privacy controls fit for daily use. The tab shows what `cliphist` holds already, which is nothing unless you run a collector of your own. Such a collector stores what you copy, passwords included, on disk.
+Turn the history on with the button in the empty tab, or in the Customizer (*Opening*). The shell then keeps the text and images you copy, on disk (`~/.cache/cliphist`), for as long as it's on. Copies that an app marks as sensitive are left out, as password managers usually do, but not every app does: turn it off before copying secrets from others. Turning it off keeps what's there; the bin at the top of the panel clears it. If that fails, a notification says so and the list stays.
+
+The pictures in the list, and images dragged out of it, are files in `$XDG_RUNTIME_DIR/quickshell-clipboard`, which go when the history is cleared or the session ends. If that folder isn't private (yours alone, not a link), there are none: images then show an icon, and can still be copied but not dragged out.
 
 **IPC:** `qs ipc call clipboardManager changeVisible`
 
